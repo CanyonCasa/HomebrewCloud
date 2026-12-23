@@ -4,8 +4,6 @@ bin/x*.js
 *workspace
 bin/convert*.js
 shack
-site/*
-sites/*
 test*
 *.log
 bin/bug.txt
