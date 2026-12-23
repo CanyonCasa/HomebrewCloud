@@ -10,9 +10,8 @@
 ///*************************************************************
 /// Dependencies...
 ///*************************************************************
-const fs = require('fs');
-const qs = require('querystring');
-const pathMatch = require("path-to-regexp").match;
+const fs = require('node:fs');
+const qs = require('node:querystring');
 const { sniff } = require('./streams');
 const { asBytes, asList, jxFromCircular, jxFrom, jxTo, parseURL, print, resolveSafePath, uniqueID } = require('./helpers');
 const { httpStatusMsg, statistics, mimeType } = require('./workers');  
@@ -345,8 +344,18 @@ async function bodyParse(req,ctx,options) {
  * @return {Object} - returns the current route table
  */
 serverware.addRoute = (table,method,route,asyncFunc) => {
+    // vanilla replacement for path-to-regexp match using RE syntax...
+    function pathMatch(route) {
+        return function pathMatchFunction(path) {
+            let pathText = decodeURIComponent(path).replace(/\/+$/, '');    // decode % values and strip trailing /'s
+            let match = pathText.match(route);
+            if (match===null) return null;
+            // split any group fields that contain / and return groups or {}
+            return Object.fromEntries(Object.entries(match.groups||{}).map(([k,v])=>[k,v&&v.includes('/')?v.split('/'):v]));
+        };
+    };
     if (!(asyncFunc instanceof Function)) throw "ERROR: middleware requires function declaration";
-    let parseFunc = route ? pathMatch(route, { decode: decodeURIComponent }) : null;    // define route parse/match function
+    let parseFunc = route ? pathMatch(route) : null;    // define route parse/match function
     table.push({ method: method, route: route, parse: parseFunc, afunc: asyncFunc, op: asyncFunc.name});  // add to the route table
     return table;
 };
@@ -360,14 +369,16 @@ serverware.router = async function(ctx) {
     let self = this;
     if (!ctx.next) ctx.next = async function(err) { if (err) throw err; return await serverware.router.call(self,ctx); };
     let match = false;
+    ctx.request.params = {};
     while (!match) {    // find next middleware that matches route and method
         ctx.routing.route = self.routes[ctx.routing.index++];  // get next route or undefined
         if (!ctx.routing.route) throw 404;   // not found if last route already processed
+        // check method and parse if defined...
         match = ctx.verbIs(ctx.routing.route.method) && (!ctx.routing.route.parse||ctx.routing.route.parse(ctx.request.pathname));
-        if (!match) continue;
-        ctx.request.params = ({}).mergekeys((typeof match == 'object' && match.params) ? match.params : {});
-        ctx.args = (ctx.args||{}).mergekeys(ctx.request.params).mergekeys(ctx.request.query);
+        if (!match) continue;   // null match
+        ctx.request.params.mergekeys(match);    // otherwise match groups or {} 
     };
+    ctx.args = (ctx.args||{}).mergekeys(ctx.request.params).mergekeys(ctx.request.query);
     return await ctx.routing.route.afunc.call(self,ctx);   // call middleware and wait for response or error
 };
 
@@ -394,7 +405,7 @@ serverware.defineRequestPreprocessor = function(cfg={}) {
             await authenticate.call(self,ctx);
             scribble.extra(`authorize: ${ctx.authorize()}`);
         };
-        scribble.log(prompt(opts.log,ctx));         // log request
+        scribble.info(prompt(opts.log,ctx));         // log request
         if (ctx.verbIs('post,put,patch')) {
             if (ctx.authorize() || ctx.request.pathname.startsWith('/user/')) {   // any authenticated user or new user
                 scribble.extra('parsing body...');
@@ -446,11 +457,11 @@ serverware.defineResponseProcesser = function(cfg={}) {
                     let ratio = bytesSent ? (size/bytesSent).toFixed(2)+'X' : '1X';
                     let summary = `${size}/${bytesSent}/${ratio} bytes`;
                     res.end();
-                    scribble.trace(`Streaming ${compressed?'compressed ':''}response sent for ${ctx.request.href} (${summary})`);
+                    scribble.log(`Streaming ${compressed?'compressed ':''}response sent for ${ctx.request.pathname} (${summary})`);
                 });
             } else {    // buffered response
                 res.end(ctx.data.contents);
-                scribble.trace(`Buffered response sent for ${ctx.request.href} (${ctx.data.contents.byteLength} bytes)`);
+                scribble.log(`Buffered response sent for ${ctx.request.pathname} (${ctx.data.contents.byteLength} bytes)`);
             };
         } else {        // treat all other responses as JSON
             let tmp = (jxFromCircular(ctx.debug ? ({}).mergekeys(ctx) : ctx.data, false));

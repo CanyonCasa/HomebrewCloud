@@ -1,7 +1,7 @@
 # HomebrewCloud
- HomebrewDIY derivative for AWS Lightsail. 
+ HomebrewDIY derivative for AWS Lightsail Cloud Instances.
 
- ## Instance Setup
+## Instance Setup
 
 ### Prerequisites
 * Create an AWS account
@@ -9,9 +9,37 @@
 * Create a Lightsail Instance
   * Select a region
   * Linux distro
-  * Node app
+  * Node app (may be inclued with Linux distro or independent blueprint)
 
-Additional customization may be needed as desired such as setting your timezone.
+#### Lightsail Customization
+Additional customization may be needed as desired, such as setting your timezone. Here are my customization steps for the NodeJS blueprint running Debian 12.
+
+1. Setup Putty on my local machine. Download the Lightsail PEM key and use PUTTYgen to convert to ppk
+2. Change the root passwd: sudo passwd root
+3. Change the hostname: sudo hostnamectl set-hostname \<name>
+4. Change the timezone: sudo timezonectrl set-timezone America/ Denver
+5. Create simple link: sudo ln -s /usr/local/bin /u
+6. Create my preferred command alisaes in ~/.bash_aliases.
+   Copy the file to /root and add . /root/bash_aliases to /root/.bashrc and chmod to 755 (include the period-space prefix).
+7. Upload my personal scripts to /u using sftp.
+8. Setup .tmux.conf and .tmux.init (See [Scripts](https://github.com/CanyonCasa/scripts) for more info.) Then install my_tmux.service in /etc/systemd/system. Make sure /usr/local/bin/tmuxuser is defined.
+9. Run sudo apt update and sudo apt upgrade 
+10. Install HomebrewCloud files using the defined directory structure under assumed /home/\<user>/cloud
+11. Install node dependencies under cloud/bin; npm install (which installs the packages in package.json and their dependencies) May need to install some global packages as well such as: npm install -g suppervisor
+12. Install nftables: sudo apt install nftables and define nftables.conf to forward poerts 80 and 443 to non-root ports.
+13. Copy or create HomebrewCloud config file in restricted folder.
+14. Once an http server is running and accessible
+  <ol type="a">
+  <li>Run sudo apt install snap if needed. (May not be best option on Debian and may be installed on Ubuntu.)</li>
+  <li>Configure certbot and run to generate the site certificate from Let's Encrypt.</li>
+  <li>Define /etc/letsencrypt/renewal-hooks/deploy/copy-to-server
+
+```bash
+rsync -aL --chown=<admin>:<admin> ../../live/<domain>/ /home/admin/cloud/restricted/<domain>
+```
+  where \<admin> is the node user (in Debian) and \<domain> is the full top level domain such as example.com. This copies the certificate files with the corret ownership to the server whenever updated by the daemon. Note the server watches for certificate file changes and automatically reloads them.</li>
+  </ol>
+15. Patch the kernel as necessary
 
 ### SSH Via browser
 From the Lightsail instance in the management console click the _'prompt >_ icon'_ to open a connection window in a browser window directly to the instance. 
@@ -19,22 +47,24 @@ From the Lightsail instance in the management console click the _'prompt >_ icon
 ## SSH Via Putty
 From the Lightsail instance in the management console click the _'vertical ... icon'_  to open the instance management window.
 
-Note the CONNECT TO public IP address. This is the host to which Putty will connect. Enter into the Putty configuration. **Note: May change if not a static IP.**
+Note the CONNECT TO public IP address. This is the host to which Putty will connect. Enter into the Putty configuration. **Note: IPv4 address may change if not a static IP while IPv6 is instance specific but may require a AAAA record be added to the nameserver for the domain.**
 
 Scroll to the bottom and click the _'Download default key'_. Save the file to a **secure** location. Use PuttyGen to convert the _.pem_ file to a _.ppk_ file. Load the file then Save as Private Key.
 
-Enter the file file location into Putty settings under _Connections | SSH | Auth | Private key file for authentication_.
+Enter the file location into Putty settings under _Connections | SSH | Auth | Private key file for authentication_.
 
-Under _Connections | Data | Auto-login username_ enter _bitnami_.
+Under _Connections | Data | Auto-login username_ enter _admin_ (or whatever the user is for the distro).
 
-Set any other desired settings such as colors then save settings.
+Set any other desired settings such as window colors, fonts, etc. then save settings.
 
 Open to create a connection.
 
 ## Putting Homebrew in the Cloud
 The Lightsail Linux/NodeJS blueprint defaults to running the Apache web server at the standard http (80) and https (443) ports.
 
-You have at least 4 ways to run the Homebrew code in the AWS Lightsail cloud environemnt. Basic setup for each requires dealing with this default Apache setup in one way or another. Each method has pros and cons as outlined in the descriptions below.
+**NOTE: This is no longer the case with the (non-bitnami) NodeJS blueprint, but the info is retained her for possible use with other blueprints.**
+
+You have at least 4 ways to run the HomebrewCloud code in the AWS Lightsail cloud environemnt. Basic setup for each requires dealing with this default Apache setup in one way or another. Each method has pros and cons as outlined in the descriptions below.
 
 ## METHOD 1: Use Apache as a Proxy
 In this setup you configure Apache to proxy requests sent to the standard ports onto the NodeJS app configured ports.
@@ -59,7 +89,7 @@ For this method you configure Apache to proxy requests to the localhost:port def
     ProxyPassReverse / http://localhost:PORT/
     </VirtualHost>
 
-Be sure to change YOUR_SERVER_NAME and PORT to those of your app. 
+Be sure to change YOUR_SERVER_NAME and PORT to those of your app. NOTE: location may differ with different distros.
 
 **Note, that when later setting up a site certificate, the script will make other changes to this file needed for certificate requests and renewal.**
 
@@ -76,7 +106,7 @@ Pros/Cons
 * Apache dependency
 * Minimal impact/changes to default setup
 * Certificate handling?
-* NodeJS app run as root or IP tables configured to forward privileged ports to non-privileged ports. (Note: by design the Homebrew apps all assume non-root operation.)
+* NodeJS app run as root or IP tables configured to forward privileged ports to non-privileged ports. (Note: by design the Homebrew apps all assume non-root operation for a smaller security ris.)
 
 ### How To
 Apache uses the default web hosting ports, which you will want to reassign so user can access your app using the defaults ports, 80 and 443.
@@ -135,7 +165,44 @@ Then disable the service from running again at startup
 
     sudo systemctl disable apache
 
-This totally disables Apache. In this case you will need a fully featured NodeJS app such as HomebrewDIY to manage everything.
+This totally disables Apache. In this case you will need a fully featured NodeJS app such as HomebrewCloud clouds.js to manage everything.
+
+### Certificate Management 
+To manage the site certificate setup a systemd service, perform the following as root or using sudo...
+
+    cd /etc/systemd/system
+    nano my-certbot-check.timer
+
+    insert the following lines and save...
+        [Unit]
+        Description=Timer for Certbot renewal check
+
+        [Timer]
+        OnCalendar=Sun *-*-* 09:50:00
+        RandomizedDelaySec=60
+        Unit=mycertbot-check.service
+
+        [Install]
+        WantedBy=multi-user.target
+
+    nano my-certbot-check.service
+
+    insert the folloing lines (note paths may be different)...
+        [Unit]
+        Description=SystemD certbot renewal service
+
+        [Service]
+        ExecStart=/opt/bitnami/node/bin/node /usr/local/bin/certbot.js check
+
+        [Install]
+        WantedBy=multi-user.target
+
+For certbot.js script see [certbot.js](https://github.com/CanyonCasa/scripts/blob/main/certbot.js)
+
+### IP Tables Setup
+To configure the IP tables...
+
+    **TBD**
 
 ## METHOD 4: Use Alternate Ports 
 In this setup you leave the default Apache server setup and run the NodeJS at alternate ports such as the common 8080. While this method is not user friendly (since external users must include the port number in the request URL, it does offer a simple setup for internal API operations.

@@ -13,20 +13,22 @@
 
 ///*************************************************************
 /// Dependencies...
-require('./Extensions2JS');
-const frmt = require('util').format;
-const FS = require('fs').constants;
-const fsp = require('fs').promises;
-const path = require('path');
-const qs = require('querystring');
-const https = require('https');
-const crypto = require('crypto');
+const FS = require('node:fs').constants;
+const fsp = require('node:fs').promises;
+const path = require('node:path');
+const qs = require('node:querystring');
+const https = require('node:https');
+const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
-const { asList, asStyle, asTimeStr, base64:x64, hmac, jxTo, pad, print, uniqueID } = require('./helpers');
 const QRCode = require('qrcode');
+const { asList, asTimeStr, base64:x64, hmac, jxTo, print, uniqueID } = require('./helpers');
+const Scribe = require('./scribe');
+let scribe = Scribe();
+
+// requires for optional features...
 const nodemailer = (() => { try { return require('nodemailer'); } catch(e) { return null; } })();
-//const { ExportConfigurationInstance } = (() => { 
-//    try { return require('twilio/lib/rest/bulkexports/v1/exportConfiguration'); } catch(e) { return null; } })(); 
+const twilio = (() => { try { return require('twilio'); } catch(e) { return null; } })();
+const webpush = (() => { try { return require('web-push'); } catch(e) { return null; } })();
 
 
 ///*************************************************************
@@ -40,8 +42,8 @@ var unsupported = async ()=>{ throw(501); };
 let cleanup = {
     callback: (code)=>{
         let internals = workers.internals();
-        scribe.write('CLEANUP','dump',[JSON.stringify(internals,null,2)]);
-        scribe.write('CLEANUP','flush',[`Graceful exit[${code}]...`]); // default callback
+        scribe.dump('CLEANUP:',[JSON.stringify(internals,null,2)]);
+        scribe.flush(`CLEANUP Graceful exit[${code}]...`); // default callback
     },
     delay: 400,
     called: false   // flag to prevent circular calls.
@@ -442,95 +444,23 @@ workers.mimeType = (mime) => mimes[mime.replace('.','')] || mimes['bin'];   // a
 
 
 ///*************************************************************
-// scribe  i.e. application logger, singleton object (worker)...
-var scribe = {
-    tag: 'scribe',
-    transcript: {
-        file: 'scribe.log',
-        bsize: 10000,
-        fsize: 100000
-    },
-    buffer: '',
-    busy: false,
-    verbose: false,
-    mask: lvl => { if (scribe.levels.includes(lvl)) scribe.level = scribe.rank(lvl); return scribe.levels[scribe.level]; },
-    label: 'SCRIBE  ',  // tag formatted for output
-    level: 3,           // rank equivalent for defined mask
-    // note levels, styles, and text must track
-    levels: ['dump', 'extra', 'trace', 'debug', 'log', 'info', 'warn', 'error', 'fatal', 'note', 'flush'],
-    rank: lvl => scribe.levels.indexOf(lvl),
-    styles: [['gray','dim'], ['magenta'], ['magenta','bold'], ['cyan','bold'], ['white'], ['green'], 
-        ['yellow','bold'], ['red'], ['bgRed','white','bold'], ['brightBlue'], ['bgCyan','black']],
-    text: ['DUMP ', 'EXTRA', 'TRACE', 'DEBUG', 'LOG  ', 'INFO ', 'WARN ', 'ERROR', 'FATAL', 'NOTE ', 'FLUSH'],
-    toTranscript: function(text,flush) {
-        scribe.buffer += text + (flush ? '\n\n' : '\n');    // extra linefeed for "page-break" when flushing
-        if ((scribe.buffer.length>scribe.transcript.bsize) || flush) 
-          scribe.saveTranscript().catch(e=>{ console.error(`Transcripting ERROR: ${e.message||e.toString()}`); });
-    },
-    saveTranscript: async function() {
-        if (scribe.busy) return;       // already in process of saving transcript, just buffer new input
-        scribe.busy = true;
-        let tmp = scribe.buffer;
-        scribe.buffer = '';
-        let stat = {};
-        try { stat = await fsp.stat(scribe.transcript.file); } catch(e) {};   // undefined if not found
-        if ((stat.size+tmp.length)>scribe.transcript.fsize) {   // roll the transcript log on overflow
-            let dx = new Date().style('stamp','local');
-            let parts = path.parse(scribe.transcript.file);
-            let bak = path.normalize(parts.dir + '/' + parts.name +'-' + dx + parts.ext);
-            await fsp.rename(scribe.transcript.file,bak);     // rename log to backup
-            scribe.write(scribe.label,'trace',[`Rolled log: ${bak} [${stat.size}]`]);
-        };
-        await fsp.writeFile(scribe.transcript.file,tmp,{encoding:'utf8',flag:'a'});   // write tmp buffer to transcript file
-        scribe.busy=false;
-    },
-    write: function(label,level,args) {
-        let stamp = new Date().style('iso','local');
-        let rank = scribe.rank(level);
-        let msg = frmt.apply(this,args);
-        let prefix = [stamp,scribe.text[rank],label||scribe.label].join(' ') + ' ';
-        let lines = frmt.apply(this,args).replace(/\n/g,'\n'+' '.repeat(prefix.length));  // break msg lines and add blank prefix
-        if (rank >= scribe.level || level=='note') console.log(asStyle(scribe.styles[rank],prefix + lines));
-        if (level!='note') scribe.toTranscript(prefix + msg.replace(/\n/g,'|'), level=='fatal'||level=='flush');
-    }
-};
-scribe.mask('log'); // default level
-
-// scribe instance object prototype
-const scribePrototype = {
-    mask: scribe.mask,
-    dump: function(...args) { if (scribe.verbose) scribe.write(this.label,'dump',args) },   // always transcript only, no console output
-    extra: function(...args) { scribe.write(this.label,'extra',args) }, // verbose trace
-    trace: function(...args) { scribe.write(this.label,'trace',args) }, // verbose debug
-    debug: function(...args) { scribe.write(this.label,'debug',args) },
-    log: function(...args) { scribe.write(this.label,'log',args) },
-    info: function(...args) { scribe.write(this.label,'info',args) },
-    warn: function(...args) { scribe.write(this.label,'warn',args) },
-    error: function(...args) { scribe.write(this.label,'error',args) },
-    fatal: function(...args) { scribe.write(this.label,'fatal',args); process.exit(100); },     // always halts program!
-    note: function(...args) { scribe.write(this.label,'note',args) },   // always to console (only), no transcript output
-    flush: function(...args) { scribe.write(this.label,'flush',args) }  // flush, always writes transcript to empty the buffer
-};
-
+/// notification Service
+let cfgNtfy = null;
 /**
- * @function scribe creates transcripting instances from scribe prototype
- * @param {object} config - main configuration, overrides defaults
- * @param {string} config - tag name reference for scribe instances, (8 character max) 
+ * @function ntfy sends a browser push notification via webpush, throws an error if web-push module not configured
+ * @param {object} msg - message object containing addresses and body (or empty to retrieve key and server details)
+ * @param {string} msg.to - optional address list (string or array), at least one must be defined
+ * @param {string} msg.subject - optional subject line, defaults to configuration
+ * @param {string} msg.text - plain text message,
+ * @return {} - object containing a summary report and transcript of action
  */
-workers.Scribe = function Scribe(config={}) {
-    if (typeof config !== 'string') {   // then override any defaults with defined values of object
-        scribe.tag = config.tag || scribe.tag;
-        scribe.verbose = config.verbose || scribe.verbose;
-        scribe.mask(config.mask);
-        scribe.transcript = ({}).mergekeys(scribe.transport).mergekeys(config.transcript||{});
-    };
-    let tag = (typeof config == 'string') ? config : scribe.tag;
-    return Object.create(scribePrototype).mergekeys({
-        tag: tag,
-        file: scribe.transcript.file,
-        label: pad(tag.toUpperCase(),8)
-    });
+// ntfy service wrapper assumes msg provides valid 'addresses' and a 'notification'
+workers.ntfy = async function ntfy(msg) {
+    if (!cfgNtfy) throw 503;
+
+    return { error: 1, msg: 'push notification failed', summary: {msg: 'NTFY FAILED', error: 'REASON UNKNOWN'}}
 };
+
 
 ///*************************************************************
 // define external services...
@@ -692,18 +622,41 @@ workers.internals = ()=>{
 }
 
 
+// this function (exported on first call) configures workers, after which the workers object is exported
 module.exports = function configure(cfg={}) {
     if ((typeof cfg=='object') && cfg!==null) {
+        // override local default configurations...
         if (cfg.auth) cfgAuth.mergekeys(cfg.auth);
         if (cfg.jwt) cfgJWT.mergekeys(cfg.jwt);
         if (cfg.totp) cfgTOTP.mergekeys(cfg.totp);
         mimeTypesExtend(cfg.mimeTypes); // must be called with or w/o configuration
+        // optional server extensions...
         if (cfg.mail) { // set configuration and create transport
-            cfgMail = cfg.mail;
-            cfgMail.transporter = nodemailer.createTransport(cfgMail.smtp);
+            if (nodemailer) {
+                cfgMail = cfg.mail;
+                cfgMail.transporter = nodemailer.createTransport(cfgMail.smtp);
+                scribe.log('WORKERS: Mail service configured!');
+            } else {
+                scribe.warn('WORKERS: Mail configuration provided but (npm) nodemailer not installed - skipping!');
+            };
         };
-        if (cfg.twilio || cfg.text) cfgTwilio = cfg.twilio || cfg.text;
-    }
+        if (cfg.twilio || cfg.text) {
+            if (twilio) {
+                cfgTwilio = cfg.twilio || cfg.text;
+                scribe.log('WORKERS: Twilio service configured!');
+            } else {
+                scribe.warn('WORKERS: Twilio configuration provided but (npm) twilio not installed - skipping!');
+            };
+        };
+        if (cfg.ntfy) {
+            if (webpush) {
+                cfgNtfy = cfg.ntfy;
+                scribe.log('WORKERS: Notification service configured!');
+            } else {
+                scribe.warn('WORKERS: Notification configuration provided but (npm) web-push not installed - skipping!');
+            };
+        };
+    };
     module.exports = workers;
     return workers;
 }

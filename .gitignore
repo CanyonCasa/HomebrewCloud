@@ -9,3 +9,5 @@ sites/*
 test*
 *.log
 bin/bug.txt
+OBSOLETE
+lock

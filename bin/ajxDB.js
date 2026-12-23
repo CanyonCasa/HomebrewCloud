@@ -1,11 +1,10 @@
 /*
-
-jxDB.js: Simple JSON based database using JSONata query tool
-(c) 2020 Enchanted Engineering, Tijeras NM.; created 20200512 by CanyonCasa
+ajxDB.js: Simple asynchronous JSON based database using JSONata query tool
+(c) 2026 Enchanted Engineering, Tijeras NM.; created 20200512 by CanyonCasa
 
 usage:
-  const jxDB = require('./jxDB');
-  var db = new jxDB(def,data);
+  const ajxDB = require('./ajxDB');
+  var db = new ajxDB(def,data);
 
 configuration object properties...
   file:         Database file name, default '_memory_'
@@ -25,15 +24,35 @@ NOTES:
   4.  Collections may be arrays of objects or arrays of arrays.
   6.  Intended for small memory-based (synchronous) responses such as small number of users accounts.
 
+Common EXTERNAL calls, assuming a databse named dx ...
+    dx.lookup(<recipe_name>)            // returns a specific recipe
+    dx.collections()                    // returns a list of collections (tables), excluding the schema
+    dx.schema(<key>,<value>)            // sets or gets schema or schema key
+    dx.query(recipe,bindings, user={})  // gets collection records
+    dx.modify(recipe, data, user={})    // sets (adds or updates) collection records
+alternate direct access... 
+    dx.db(<collection>)                 // gets all entries of a collection
+    dx.db(<collection>,<key>,<value>)   // sets a collection entry
+    dx.db(<collection>)[<key>]          // gets a collection entry, special case
+    dx.db(<collection>,<key>)           // DELETES a collection entry, when value is undefined
+    dx.db(<collection>,null,<value>)    // appends a collection entry
+    dx.db(<collection>,'$',<array>)     // replace collection with array
+    dx.db(<collection>,'@',<array>)     // append array to collection
+    dx.db('_')                          // returns the schema object (not an array)
+    dx.db('_',<key>)                    // returns the specific schema key value
+    dx.db('_',<key>,<value>)            // assigns the value to a specific schema key
+    dx.db('_',null,<value>)             // assigns value to the schema
+For internal calls reference this.db instead of dx.db
 */
 
-require('./Extensions2JS');
-const fs = require('fs');
+
+const fs = require('node:fs');
 const fsp = fs.promises;
-const readline = require('readline');
+const readline = require('node:readline');
 const jsonata = require('jsonata');
 const { jxCopy, jxSafe, print, verifyThat } = require('./helpers');
-const { Scribe } = require('./workers');
+const Scribe = require('./scribe'); // must be called externally w/cfg prior to ajxDB use
+
 
 // "private" database interface... (assumes valid args based on internal only calls!)
 function dbWrapper(database) {
@@ -64,18 +83,22 @@ function dbWrapper(database) {
         };
         if (ref===undefined) return dbase[collection];              // return the collection (or schema)
         if (ref==='$') {
-            dbase[collection] = value;                              // replace entire collection
-            return dbase[collection];                               // return the collection (or schema)
+            // replace entire collection
+            dbase[collection] = value;
+            return dbase[collection];
         };
         if (ref==='@') {
+            // append to collection
             dbase[collection] = dbase[collection].concat(value);    // append array of entries to collection
-            return dbase[collection];                               // return the collection (or schema)
+            return dbase[collection];
         };
-        // schema object is not an array; note no schema ref getter, use this.db('_')[ref] syntax
+        // schema is collection '_' object, not an array
         if (collection==='_') {
-            if (ref===null) return undefined;                       // not allowed
-            dbase[collection][ref] = value;                         // schema setter
-            return dbase[collection][ref];                          // return the schema value (or undefined)
+            if (value!==undefined) {
+                if (ref===null) dbase['_'] = value;                 // schema setter
+                if (ref) dbase['_'][ref] = value;                   // schema key setter
+            };
+            return ref ? dbase['_'][ref] : dbase['_'];              // schema or schema key getter 
         };
         // single entry change of collection
         if (ref===null) {
@@ -93,8 +116,9 @@ function dbWrapper(database) {
 };
 
 
-function jxDB(def={},data) {
-    // default database definition; '_' collection holds cfg (i.e. schema)...
+// constructor
+function ajxDB(def={},data) {
+    // default database definition; '_' collection holds cfg (i.e. schema); recipes required...
     let dbx = {'_':{}, recipes:[]}.mergekeys(data || {});       // temp dbx, data only used for new databases
     this.file = def.file || '_memory_';
     let exists = this.file!=='_memory_' && fs.existsSync(this.file);
@@ -131,7 +155,7 @@ function jxDB(def={},data) {
                     setTimeout(()=>{ watch.self.reload().then(x=>{ watch.reloading=false; }).catch(e=>{}); }, watch.wait);
                 };
             });
-            this.scribble.note(`Watching database '${def.tag||this.file}' for changes`);
+            this.scribble.log(`Watching database '${def.tag||this.file}' for changes`);
         };
         return function(action) {
             if (typeof action==='object') {
@@ -150,23 +174,42 @@ function jxDB(def={},data) {
     this.scribble.debug(`Database ${schema.tag} successfully initialized...`);
 };
 
-// re-load database file into memory.
-jxDB.prototype.reload = async function reload() {
-    try {
-        let source = await fsp.readFile(this.file,'utf8');
-        this.db({source: JSON.parse(source)});  // jumps to error on parsing failure
-        this.scribble.info(`jxDB.reload successful: ${this.file}`);
-    } catch (e) { this.scribble.warn(`jxDB.reload failed: ${this.file} --> ${e.toString()}`) };
+// queue the database to be saved...
+ajxDB.prototype.changed = function changed() {
+    if (this.readOnly() || this.file==='_memory_') return;
+    this.watcher('save');
+};
+
+// returns a list of currently defined collection names...
+ajxDB.prototype.collections = function collections() { return Object.keys(this.db()).filter(k=>k!='_'); };
+
+// lookup a recipe by name
+ajxDB.prototype.lookup = function lookup(recipeName) {
+    return Object.assign({},(this.db('recipes')||[]).filter(r=>r.name===recipeName)[0]);
 };
 
 // wrapper to alter readOnly flag.
-jxDB.prototype.readOnly = function readOnly(flag) {
+ajxDB.prototype.readOnly = function readOnly(flag) {
     if (flag!==undefined) this.schema('readOnly',!!flag);
     return this.schema('readOnly');
 };
 
+// re-load database file into memory.
+ajxDB.prototype.reload = async function reload() {
+    try {
+        let source = await fsp.readFile(this.file,'utf8');
+        this.db({source: JSON.parse(source)});  // jumps to error on parsing failure
+        this.scribble.info(`ajxDB.reload successful: ${this.file}`);
+    } catch (e) { this.scribble.warn(`ajxDB.reload failed: ${this.file} --> ${e.toString()}`) };
+};
+
+// async lookup of a recipe by name
+ajxDB.prototype.retrieve = async function retrieve(recipeName) {
+    return Object.assign({},await jsonata(`recipes[name="${recipeName}"]`).evaluate(this.db())||{});
+};
+
 // save the database 
-jxDB.prototype.save = function save() {
+ajxDB.prototype.save = function save() {
     function tabulate(db) { // formats db in a tabular layout of 1 row per object 
         let tables = Object.keys(db);
         let tArray = (n) => db[n] instanceof Array;  // table is Array
@@ -193,53 +236,42 @@ jxDB.prototype.save = function save() {
     var data = frmt=='tabular' ? tabulate(this.db()) : JSON.stringify(this.db(),null,frmt=='pretty'?2:undefined);
     fsp.writeFile(this.file,data,'utf8')
         .then(x=>{ this.watcher('resume'); })
-        .then(x=>{ this.scribble.trace(`jxDB.save successful: ${this.file}`); })
-        .catch(e=>{ this.scribble.error(`jxDB.save failed: ${this.file} --> ${e.toString()}`); });
+        .then(x=>{ this.scribble.trace(`ajxDB.save successful: ${this.file}`); })
+        .catch(e=>{ this.scribble.error(`ajxDB.save failed: ${this.file} --> ${e.toString()}`); });
 };
 
 // set or return schema
-jxDB.prototype.schema = function schema(key,value) { 
+ajxDB.prototype.schema = function schema(key,value) { 
     if (key===undefined) return Object.assign({},this.db('_'));
     if (value===undefined) return this.db('_')[key];
-    this.db('_',key,value);
-    return value;
+    return this.db('_',key,value);
 };
 
-// queue the database to be saved...
-jxDB.prototype.changed = function changed() {
-    if (this.readOnly() || this.file==='_memory_') return;
-    this.watcher('save');
-};
-
-// returns a list of currently defined collection names...
-jxDB.prototype.collections = function collections() { return Object.keys(this.db()).filter(k=>k!='_'); };
-
-// lookup a recipe by name
-jxDB.prototype.lookup = function lookup(recipeName) {
-    return Object.assign({},jsonata(`recipes[name="${recipeName}"]`).evaluate(this.db())||{});
-};
+////////////////////////////////////////
+// Database actions
+////////////////////////////////////////
 
 // simple database query...
 // recipeSpec defines recipe.name or actual recipe object
 // bindings represent optional recipe expression substitutions or null
 // returns data or undefined (no recipe) or null, but never error condition...
-jxDB.prototype.query = function query(recipeSpec, bindings=null, user={}) {
-    let recipe = typeof recipeSpec=='string' ? this.lookup(recipeSpec) : recipeSpec; // pass recipe object or name
+ajxDB.prototype.query = async function query(recipeSpec, bindings=null, user={}) {
+    let recipe = typeof recipeSpec=='string' ? await this.retrieve(recipeSpec) : recipeSpec; // pass recipe object or name
     if (!recipe.expression) {   // precheck verifies required recipe fields...
-        this.scribble.trace("jxDB.query ERROR: bad recipe precheck -- no expression!:",print(recipeSpec)); 
-        throw {code: 500, detail: "jxDB.query ERROR: bad recipe precheck -- no expression!:"};      
+        this.scribble.trace("ajxDB.query ERROR: bad recipe precheck -- no expression!:",print(recipeSpec)); 
+        throw {code: 500, detail: "ajxDB.query ERROR: bad recipe precheck -- no expression!:"};      
     };
     // prep params... defaults (recipe.bindings) and/or query bindings may or may not be defined
-    this.scribble.extra("jxDB.query precheck OK"); 
+    this.scribble.extra("ajxDB.query precheck OK"); 
     let params = recipe.bindings!==undefined ? Object.assign({},recipe.bindings) : null;
     if (bindings) params = params ? params.mergekeys(bindings) : bindings;
-    this.scribble.trace("jxDB.query params",params);
+    this.scribble.trace("ajxDB.query params",params);
     try {    
         if (params) params = jxSafe(params,recipe.scrub||'*');
-        this.scribble.extra("jxDB.query safe params",params);
+        this.scribble.extra("ajxDB.query safe params",params);
         params = params ? params.mergekeys({_: user}) : {_: user};
-        this.scribble.trace(`jxDB.query[${recipe.name}] params: ${print(params,60)}`);
-        let tmp = jsonata(recipe.expression).evaluate(this.db(),params);
+        this.scribble.trace(`ajxDB.query[${recipe.name}] params: ${print(params,60)}`);
+        let tmp = await jsonata(recipe.expression).evaluate(this.db(),params);
         if (verifyThat(tmp,'isNotDefined')) return recipe.dflt||null;
         // workaround -> jsonata returns by reference so need to deepcopy to prevent corrupting database!
         tmp = typeof tmp==='object' ? (tmp instanceof Array ? [] : {}).mergekeys(tmp) : tmp;
@@ -250,7 +282,7 @@ jxDB.prototype.query = function query(recipeSpec, bindings=null, user={}) {
         };
         return tmp;
     } catch (e) {
-        this.scribble.log(`jxDB.query ERROR: ${typeof e=='object'?e.message:e.toString()}`); 
+        this.scribble.log(`ajxDB.query ERROR: ${typeof e=='object'?e.message:e.toString()}`); 
         return recipe.dflt||null;
     };
 };
@@ -262,21 +294,20 @@ jxDB.prototype.query = function query(recipeSpec, bindings=null, user={}) {
 //   record refers to data to be saved, undefined/null to delete record; 
 //   note: update performs a full record replacement after merge with defaults and existing record,
 // returns array of acctions taken for each entry...
-jxDB.prototype.modify = function modify(recipeSpec, data, user={}) {
-    let recipe = typeof recipeSpec=='string' ? this.lookup(recipeSpec) : recipeSpec; // pass recipe object or name
+ajxDB.prototype.modify = async function modify(recipeSpec, data, user={}) {
+    let recipe = typeof recipeSpec=='string' ? await this.retrieve(recipeSpec) : recipeSpec; // pass recipe object or name
     let results = []; // always an array
     let result = (a,r,x) =>results.push({action: a, ref: r, detail: x});
     this.scribble.trace(`MODIFY[${this.schema('tag')||this.schema('file')}]: ${print(recipe,60)}`);
     this.scribble.trace(`  DATA: ${print(data,60)}`);
     this.scribble.dump(`MODIFY[${this.schema('tag')||this.schema('file')}]: ${print(recipe,60)} => ${print(data,60)}`);
     if (!recipe.collection || !this.db()[recipe.collection]) {  // precheck verifies required recipe fields...
-        this.scribble.error("jxDB.modify ERROR: bad recipe precheck -- no collection!:",print(recipeSpec));
-        throw {code: 500, detail: "jxDB.modify ERROR: bad recipe precheck -- no collection!:"};
+        this.scribble.error("ajxDB.modify ERROR: bad recipe precheck -- no collection!:",print(recipeSpec));
+        throw {code: 500, detail: "ajxDB.modify ERROR: bad recipe precheck -- no collection!:"};
     };
     if (!verifyThat(data,'isArrayOfAnyObjects')) {
-        this.scribble.error(`ERROR: jxDB.modify expects an array of objects: ${print(data)}`);
-        return [{action: 'error', ref: null, detail:'ERROR: jxDB.modify expects an array of objects'}];
-        return results;
+        this.scribble.error(`ERROR: ajxDB.modify expects an array of objects: ${print(data)}`);
+        return [{action: 'error', ref: null, detail:'ERROR: ajxDB.modify expects an array of objects'}];
     };
     for (let d of data) {
         try {
@@ -285,25 +316,28 @@ jxDB.prototype.modify = function modify(recipeSpec, data, user={}) {
             this.scribble.trace(`ref: ${ref}, record: ${print(record).substring(0,20)}, see ${this.scribble.file} for details`);
             this.scribble.dump(`ref: ${ref}, record: ${print(record)}`);
             if ((ref===null) && (record===null)) { result("bad request",null,null); continue; };    // bad request if no ref AND no record
-            let existing = (ref!==null) && recipe.query && jsonata(recipe.query).evaluate(this.db(),{ref:ref}) ||
+            let existing = (ref!==null) && recipe.query && await jsonata(recipe.query).evaluate(this.db(),{ref:ref}) ||
                 { index: null, record: null };
             this.scribble.trace(`existing: ${existing.index!==null}`);
             if (record) {
                 if (existing.index===null) { // add new record, which may have a defined ref or ref: null...
                     let newRecord = recipe.entry instanceof Array ? record : jxCopy(recipe.entry||{}).mergekeys(record);
                     // unique should return a unique index value for collection and key value applies to, such as id, tag, 0
-                    let unique = recipe.unique ? jsonata(recipe.unique).evaluate(this.db()) : {};
-                    if ('key' in unique) { ref=ref||unique.value||1, newRecord[unique.key] = newRecord[unique.key]||unique.value||1; };
+                    let unique = recipe.unique ? await jsonata(recipe.unique).evaluate(this.db()) : {};
+                    if ('key' in unique) {
+                        ref = ref || unique.value;
+                        newRecord[unique.key] = newRecord[unique.key] || unique.value;
+                    };
                     let safeNewRecord = jxSafe({ref: ref, record: newRecord},recipe.filter||'*');
-                    this.scribble.dump(`jxDB.modify[new ${recipe.name}]: ${print(safeNewRecord)}}`);
-                    this.scribble.trace(`jxDB.modify[new ${recipe.name}]: ${print(safeNewRecord,60)}}`);
+                    this.scribble.dump(`ajxDB.modify[new ${recipe.name}]: ${print(safeNewRecord)}}`);
+                    this.scribble.trace(`ajxDB.modify[new ${recipe.name}]: ${print(safeNewRecord,60)}}`);
                     this.db(recipe.collection,null,safeNewRecord.record);
                     result("added",safeNewRecord.ref,this.db(recipe.collection).length-1);
                 } else {    // change existing record...
                     let chgRecord = recipe.entry instanceof Array ? record : {}.mergekeys(existing.record).mergekeys(record);
                     let safeRecord = {index: existing.index}.mergekeys(jxSafe({ref: ref, record: chgRecord},recipe.filter||'*'));
-                    this.scribble.dump(`jxDB.modify[chg ${recipe.name}]: ${print(safeRecord)}}`);
-                    this.scribble.trace(`jxDB.modify[chg ${recipe.name}]: ${print(safeRecord,40)}}`);
+                    this.scribble.dump(`ajxDB.modify[chg ${recipe.name}]: ${print(safeRecord)}}`);
+                    this.scribble.trace(`ajxDB.modify[chg ${recipe.name}]: ${print(safeRecord,40)}}`);
                     this.db(recipe.collection,existing.index,safeRecord.record);
                     result("changed",ref,existing.index);
                 };
@@ -313,14 +347,14 @@ jxDB.prototype.modify = function modify(recipeSpec, data, user={}) {
                     this.scribble.trace(`delete record: ${existing.index}`);
                     result("deleted",ref,existing.index);
                 } else {    // existing entry not found means nothing to do
-                    this.scribble.trace(`JXDB NOP: ref: ${ref}, record: ${print(record,{max:40})}`)
+                    this.scribble.trace(`ajxDB NOP: ref: ${ref}, record: ${print(record,{max:40})}`)
                     result("nop",ref,null);   // delete non-existing record?
                 };
             };
         } catch(e) { 
             let msg = typeof e=='object' ? e.message:e.toString();
-            this.scribble.dump("jxDB.modify ERROR: ",e); 
-            this.scribble.error("jxDB.modify ERROR: ",msg); 
+            this.scribble.dump("ajxDB.modify ERROR: ",e); 
+            this.scribble.error("ajxDB.modify ERROR: ",msg); 
             result('error',ref,msg);
         };
     };
@@ -328,22 +362,22 @@ jxDB.prototype.modify = function modify(recipeSpec, data, user={}) {
     return results; // array of actions and references for each data record.
 };
 
-// external database query...
+// external XJSON (extensible JSOON) database query...
 // recipeSpec defines recipe.name or actual recipe object; fields includes
 //   file: required path to external file
 //   limit: specifies an optional max number of data entries returned; negative value returns from tail
 //   header: boolean that specifies whether to treat first line of file as header.
 // returns array of sequential data entries or undefined (no recipe) or null, but never error condition...
-jxDB.prototype.recall = async function recall(recipeSpec, bindings=null, user={}) {
-    let recipe = typeof recipeSpec=='string' ? this.lookup(recipeSpec) : recipeSpec; // pass recipe object or name
+ajxDB.prototype.recall = async function recall(recipeSpec, bindings=null, user={}) {
+    let recipe = typeof recipeSpec=='string' ? await this.retrieve(recipeSpec) : recipeSpec; // pass recipe object or name
     if (!recipe.file) {   // precheck verifies required recipe fields...
-        this.scribble.trace("jxDB.recall ERROR: bad recipe precheck -- no file!:",print(recipeSpec)); 
-        throw {code: 500, detail: "jxDB.recall ERROR: bad recipe precheck -- no file!:"};      
+        this.scribble.trace("ajxDB.recall ERROR: bad recipe precheck -- no file!:",print(recipeSpec)); 
+        throw {code: 500, detail: "ajxDB.recall ERROR: bad recipe precheck -- no file!:"};      
     };
     // prep params... defaults (recipe.bindings) and/or query bindings may or may not be defined
     let params = {}.mergekeys(recipe.bindings).mergekeys(bindings);
     params = (jxSafe(params,recipe.scrub||'*')).mergekeys({_: user});
-    this.scribble.trace(`jxDB.recall[${recipe.name}] params: ${print(params,60)}`);
+    this.scribble.trace(`ajxDB.recall[${recipe.name}] params: ${print(params,60)}`);
     try {
 		let results = [];
 		let header = null;
@@ -368,36 +402,32 @@ jxDB.prototype.recall = async function recall(recipeSpec, bindings=null, user={}
         if (header) results.unshift(header);
         return results;
     } catch (e) {
-        this.scribble.log(`jxDB.recall ERROR: ${typeof e=='object'?e.message:e.toString()}`); 
+        this.scribble.log(`ajxDB.recall ERROR: ${typeof e=='object'?e.message:e.toString()}`); 
         return recipe.dflt||null;
     };
 };
 
-// external database edit...
+// external XJSON (extensible JSOON) database edit...
 // recipeSpec defines recipe.name or actual recipe object
 // data defines an array of objects/arrays in form for appending to file
 // returns array of acctions taken for each entry...
-jxDB.prototype.store = async function store(recipeSpec, data, user={}) {
-    let recipe = typeof recipeSpec=='string' ? this.lookup(recipeSpec) : recipeSpec; // pass recipe object or name
-    let results = []; // always an array
-    let result = (a,r,x) =>results.push({action: a, ref: r, detail: x});
+ajxDB.prototype.store = async function store(recipeSpec, data, user={}) {
+    let recipe = typeof recipeSpec=='string' ? await this.retrieve(recipeSpec) : recipeSpec; // pass recipe object or name
     this.scribble.trace(`  DATA: ${print(data,60)}`);
     this.scribble.dump(`STORE[${recipe.file}]: ${print(recipe,60)} => ${print(data,60)}`);
     if (!recipe.file) {  // precheck verifies required recipe fields...
-        this.scribble.error("jxDB.store ERROR: bad recipe precheck -- no collection!:",print(recipeSpec));
-        throw {code: 500, detail: "jxDB.store ERROR: bad recipe precheck -- no file!:"};
+        this.scribble.error("ajxDB.store ERROR: bad recipe precheck -- no collection!:",print(recipeSpec));
+        throw {code: 500, detail: "ajxDB.store ERROR: bad recipe precheck -- no file!:"};
     };
     if (!verifyThat(data,'isArrayOfAnyObjects')) {
-        this.scribble.error(`ERROR: jxDB.store expects an array of objects: ${print(data)}`);
-        return [{action: 'error', ref: null, detail:'ERROR: jxDB.store expects an array of objects'}];
+        this.scribble.error(`ERROR: ajxDB.store expects an array of objects: ${print(data)}`);
+        return [{action: 'error', ref: null, detail:'ERROR: ajxDB.store expects an array of objects'}];
     };
 	let lines = data.map(line=>JSON.stringify(jxSafe(line,recipe.filter||'*'))).join('\n')+'\n';
     return fsp.appendFile(recipe.file,lines,'utf8')
         .then(x=>{ this.scribble.trace(`${data.length} lines added to ${recipe.file}`); })
 		.then(x=>[{action: 'added', ref: null, detail:`${data.length} lines added to database`}])
-		.catch(e=>[{action: 'error', ref: null, detail:`ERROR: jxDB.store ${e.message.toString()}`}]);
+		.catch(e=>[{action: 'error', ref: null, detail:`ERROR: ajxDB.store ${e.message.toString()}`}]);
 };
 
-jxDB.prototype.test = async function() { console.log('jxDB.test!'); return ['test']; }
-
-module.exports = jxDB;
+module.exports = ajxDB;

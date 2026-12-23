@@ -11,11 +11,11 @@
 ///*************************************************************
 /// Dependencies...
 ///*************************************************************
-const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
-const URL = require('url').URL;
-const querystring = require('querystring');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const URL = require('node:url').URL;
+const querystring = require('node:querystring');
 const ansiStyle = require('./colorStyles');
 const jsonSafe = require('./SafeData').jsonSafe;
 
@@ -23,7 +23,6 @@ const jsonSafe = require('./SafeData').jsonSafe;
 ///*************************************************************
 /// helper definitions...
 ///*************************************************************
-
 var helpers = { $VERSION: fs.statSync(module.parent.filename||'.').mtime.toISOString()};   // export variable
 
 /**
@@ -212,17 +211,6 @@ helpers.makeObjectFrom = (a) =>{let x=a.slice(1).map(e=>{let o={}; a[0].forEach(
  * @return {number} - seconds: since==undefined: return start time, or elapsed time from since value 
  */
 helpers.markTime = since => since ? (new Date().valueOf()-since)/1000 : new Date().valueOf();
-
-/** 
- * @function pad pads a string, left or right justified to a specified length
- * @param {string|number} str - string or equivalent to be padded
- * @param {number} len - length of output string
- * @param {string} char - character used for padding, default space
- * @param {boolean} left - left justified output flag
- * @return {string} - padded string
- */
-helpers.pad = (str,len,ch=' ',left=false) => left ? (Array(len+1).join(ch)+String(str)).slice(-len) :
-  (String(str)+Array(len+1).join(ch)).slice(0,len);
 
 /**
  * @function parseURL WHAT WG URL parsing wrapper

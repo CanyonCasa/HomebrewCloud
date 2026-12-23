@@ -10,11 +10,11 @@
 ///*************************************************************
 /// Dependencies...
 ///*************************************************************
-const fs = require('fs');
-const { resolve } = require('path');
+const fs = require('node:fs');
+const { resolve } = require('node:path');
 const fsp = fs.promises;
-const path = require('path');
-const zlib = require('zlib');
+const path = require('node:path');
+const zlib = require('node:zlib');
 const { asBytes, hmac, asList } = require('./helpers');
 const { mimeType } = require('./workers');
 

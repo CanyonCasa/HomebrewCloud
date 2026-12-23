@@ -10,8 +10,8 @@
 ///*************************************************************
 /// Dependencies...
 ///*************************************************************
-const fs = require('fs');
-const stream = require('stream');
+const fs = require('node:fs');
+const stream = require('node:stream');
 
 let streams = {};
 

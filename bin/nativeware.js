@@ -21,8 +21,8 @@ const { ResponseContext } = require('./serverware');
 // serverware nativeware container    
 var nativeware = {
 	routes: {	// default routes
-		account: '/user/:action/:user?/:opts*',
-		login: '/:action(login|logout)'
+		account: /^\/user\/(?<action>\w+)(?:\/(?<user>\w+))?(?<opts>\/.+)?$/,   // /user/:action/:user?/:opts*
+		login: /^\/(?<action>login|logout)$/    // /:action(login|logout)
 	}
 };
 
@@ -51,13 +51,13 @@ async function grant(ctx) {
     let by = ctx.args.opts?.[1]==='text' ? 'text' : ctx.args.opts?.[1]==='mail' ? 'mail' : 'auto';
     let ft = (t,u)=>{return u=='d' ? (t>7?7:t)+' days' : u=='h' ? (t>24?ft(t/24,'d'):t+' hrs') : t>60? ft(t/60,'h') : t+' mins'};
     let expStr = ft(exp);
-    let contacts = usersDB.query('$contacts',{ref:'.*'});
+    let contacts = await usersDB.query('$contacts',{ref:'.*'});
     scribble.trace(`grant users: ${users}, exp: ${expStr}, by: ${by}`);
     try {
-        let queue = await Promise.all(users.map(u=>{
+        let queue = await Promise.all(users.map(async(u)=>{
             if (!contacts[u]) return { report: null, summary: { msg: `No contact for user` }};
             let passcode = auth.getLoginCode();
-            usersDB.chgUser(u,{credentials:{ passcode: passcode }});
+            await usersDB.chgUser(u,{credentials:{ passcode: passcode }});
             let msg =`${ctx.user.fullname} granted access to...\n  user: ${u}\n  passcode: ${passcode.code}\n  valid: ${expStr}`;
             scribble.trace(`Action[grant] ${msg.replaceAll('\n','')}`);
             if (by!=='mail' && contacts[u].phone) {
@@ -94,19 +94,19 @@ nativeware.account = function account(options={}) {
     let usersDB = this.db.users;
     scribble.info(`Account nativeware initialized ...`);
     return async function accountMW(ctx) {
-        let { action, user, opts } = ctx.request.params;
+        let { action, user, opts } = ctx.args;
         let recipe = '$' + action;
         let manager = ctx.authorize('admin,manager');       // authenticated admin or manager
-        let rauth = usersDB.lookup(recipe).auth || 'admin'; // recipe specific auth or default to admin
+        let rauth = await usersDB.retrieve(recipe).auth || 'admin'; // recipe specific auth or default to admin
         scribble.trace(`user[${ctx.request.method}]: ${print(ctx.args)} (${rauth})`);
         if (ctx.verbIs('get')) {
             switch (action) {
                 case 'code':        // GET /user/code/<username> (request activation code)
                     if (!user) throw 400;
-                    let usr = usersDB.getUser(user);
+                    let usr = await usersDB.getUser(user);
                     if (verifyThat(usr,'isEmpty')) throw 400;
                     usr.credentials.passcode = auth.getActivationCode();
-                    usersDB.chgUser(user,usr);
+                    await usersDB.chgUser(user,usr);
                     let { credentials, credentials: { passcode }, email, phone, username } = usr;
                     let text = `Challenge code: ${passcode.code} user: ${username}`;
                     // if opts[0]=='mail' then by mail, i.e. GET /user/code/<username>/mail, otherwise by SMS
@@ -122,18 +122,16 @@ nativeware.account = function account(options={}) {
                     break;
                 case 'groups':      // GET /user/groups
                     if (!ctx.authorize(rauth)) { scribble.warn(`Manager/admin authorization required: ${action}`); throw 401; };
-                    return usersDB.query('$groups');
+                    return await usersDB.query('$groups');
                  case 'users':       // GET /user/users
                     if (!ctx.authorize(rauth)) { scribble.warn(`Manager/admin authorization required: ${action}`); throw 401; };
-                    return usersDB.query('$users',{ref:user||'.+'});
+                    return await usersDB.query('$users',{ref:user||'.+'});
                 case 'contacts':    // GET /user/contacts
                     if (!ctx.authorize(rauth)) { scribble.warn(`Contacts authorization required: ${action}`); throw 401; };
-                    return usersDB.query('$contacts',{ref:user||'.+'});
+                    return await usersDB.query('$contacts',{ref:user||'.+'});
                 case 'names':       // GET /user/names
                     if (!ctx.authorize(rauth)) { scribble.warn(`Authorization required: ${action}`); throw 401; };
-                    return usersDB.query('$names',{ref:user||'.+'});
-                    //let uData = usersDB.query(action,{ref:user||'.+'});
-                    //if (uData) { return uData } else { throw 400; };
+                    return await usersDB.query('$names',{ref:user||'.+'});
                 default:
                     scribble.warn(`Unsupported user information request: ${action}`);
                     throw 400;
@@ -142,11 +140,11 @@ nativeware.account = function account(options={}) {
         if (ctx.verbIs('post')) {
             switch (action) {
                 case 'code':        // POST /user/code/<username>/<code> (validate activation code)
-                    let who = usersDB.getUser(user);
+                    let who = await usersDB.getUser(user);
                     if (verifyThat(who,'isEmpty')) throw 400;
                     if (opts[0] && auth.checkCode(opts[0],who.credentials.passcode) && who.status=='PENDING') {
                         who.status = 'ACTIVE';
-                        usersDB.chgUser(who.username,who);
+                        await usersDB.chgUser(who.username,who);
                     };
                     return { msg: `User account is ${who.status}`, detail: who.status };
                 case 'change':      // POST /user/change (new or update or delete)
@@ -160,7 +158,7 @@ nativeware.account = function account(options={}) {
                             record.username = record.username.toLowerCase();    // force lowercase usernames only
                             let selfAuth = record.username===ctx.user.username
                             // if user exists change action, else create action...
-                            let existing = usersDB.query('$userByUsername',{username: record.username},{});
+                            let existing = await usersDB.query('$userByUsername',{username: record.username},{});
                             let exists = verifyThat(existing,'isNotEmpty');
                             if (exists && !(manager||selfAuth)) throw 401;    // authorize changes or assume new
                             self.scribe.trace(`existing(${exists}) user[${record.username}]: ${print(existing,60)}`);
@@ -190,7 +188,7 @@ nativeware.account = function account(options={}) {
                                 entry.history = existing?.history || [];
                                 entry.history.push([now,ctx.user.username||entry.username]);
                                 self.scribe.trace(`user entry[${entry.username}] ==> ${print(entry,60)}`);
-                                changes.push({user: record.username, result: usersDB.chgUser(record.username,entry)[0]||{}});
+                                changes.push({user: record.username, result: await usersDB.chgUser(record.username,entry)[0]||{}});
                             } else {
                                 changes.push({code: 401, user: record.username, msg: self.server.emsg(401)});   // not authorized
                             };
@@ -204,13 +202,13 @@ nativeware.account = function account(options={}) {
                 case 'groups':
                     if (!manager) throw 401;
                     let grps = ctx.request.body;
-                    return usersDB.modify('$groups',grps);
+                    return await usersDB.modify('$groups',grps);
                 default: throw 400;
             };
         };
         if (ctx.verbIs('patch') && action==='archive') {
             if (!ctx.authorize(usersDB.schema('auth')||'admin')) throw 401;      // check auth: DB auth or admin
-            let data = usersDB.query('$archive');
+            let data = await usersDB.query('$archive');
             let arc = usersDB.db('archive','@',data[0]);
             let usrs = usersDB.db('users','$',data[1]);
             usersDB.changed();
@@ -224,7 +222,7 @@ nativeware.account = function account(options={}) {
 
 
 /**
- * @function blacklistCheck rejects the request to terminate connection
+ * @function blacklistCheck rejects a bad request to terminate connection
  * @param {object} [options]
  * @return {object} nativeware
  */
@@ -312,7 +310,6 @@ nativeware.logAnalytics = function logAnalytics(options={}) {
  * @function login generates a JSON Web Token for user access authentication
  * @param {object} [options]
  * @return {object} nativeware
- * 
  */
 nativeware.login = function login(options={}) {
     let self = this;
@@ -331,13 +328,37 @@ nativeware.login = function login(options={}) {
 
 
 /**
+ * @function ntfy handles server push notifications
+ * @param {object} [options]
+ * @return {object} nativeware
+ */
+nativeware.ntfy = function ntfy(options={}) {
+    let self = this;
+    let ntfy = options.ntfy;
+    let scribble = this.scribe;
+    scribble.info(`Push notification (ntfy) nativeware initialized ...`);
+    return async function ntfyMW(ctx) {
+        if (ctx.verbIs('get')) {
+            return {
+                server: ntfy.serverEndpoint,
+                publicKey: ntfy.vapidDetails.publicKey
+            };
+        };
+        if (!ctx.authenticated) throw 401;
+        // post/put response
+       return { };   // response: 
+    };
+};
+
+
+/**
  * @function content serves (static) content, including folder listing and file upload
  * @param {object} [options]
  * @return {object} nativeware
  */
 nativeware.content = function content(options={}) {
     let scribble = this.scribe;
-    let { auth='', cache={}, compress:compressTypes, index='index.html', indexing, posts={}, root, route='', tag=this.tag } = options;
+    let { auth='', cache={}, compress:compressTypes, index='index.html', indexing, ntfy, posts={}, root, route='', tag=this.tag } = options;
     let [ authGet, authPost ] = asList(auth,'|');
     cache.header = cache.header || 'max-age=600';
     if (auth && !cache.header.includes('private')) 
@@ -353,7 +374,6 @@ nativeware.content = function content(options={}) {
         scribble.extra(`route[${ctx.routing.route.method}]: ${ctx.routing.route.route}`);
         if (!ctx.verbIs('get')) throw 405;
         if (authGet && !ctx.authorize(authGet)) throw 401;    // not authorized
-
         let base = ctx.request.pathname==='/' ? '/'+index : ctx.request.pathname;
         let fileSpec = decodeURI(resolveSafePath(root,base));
         let stats = await safeStat(fileSpec);

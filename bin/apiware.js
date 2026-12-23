@@ -14,9 +14,9 @@
 ///*************************************************************
 const fsp = require('fs').promises;
 const { hash:sha256, getAllMethods, print, resolveSafePath, splitAt, verifyThat } = require('./helpers');
-const { auth: {genCode}, internals, mail, safeStat, sms } = require('./workers');  
+const { auth: {genCode}, internals, mail, ntfy, safeStat, sms } = require('./workers');  
 const { ResponseContext } = require('./serverware');
-const jxDB = require('./jxDB');
+const ajxDB = require('./ajxDB');
 const jsonata = require('jsonata');
 
 
@@ -25,7 +25,7 @@ const jsonata = require('jsonata');
 // serverware middleware container    
 var apiware = {
 	routes: {	// default routes
-		api: '/:recipe([$@!~.][a-z0-9_-]*)/:opts*'   // updated to incorporate prefix into recipe name as required by vulnerability with path-to-regexp
+		api: /^\/(?<recipe>[$@!~.][\w-]{1,16})(?:\/(?<opts>.*))?$/ // /:recipe([$@!~.][a-z0-9_-]{1,16})/:opts*
 	}
 };
 
@@ -53,7 +53,7 @@ function info(ctx) {
     let v4 = raw.replace(/:.*:([\d.]+)/,($0,$1)=>$1.includes('.')?$1:'127.0.0.'+$1);
     let v6 = (v4!=raw) ? raw : "0:0:0:0:0:0:0:0";
     let dx = new Date().style();
-    switch (ctx.request.params.recipe.slice(1)) {
+    switch (ctx.args.recipe.slice(1)) {
         case 'iot': return { ip: v4, time: dx.e, iso: dx.iso };
         case 'cfg': return ok ? this : {};
         case 'ctx': return ok ? ctx : {};
@@ -73,7 +73,7 @@ function info(ctx) {
  * @return {object} current mask level
  */
 function scribeMask(ctx) {
-    let mask = this.scribe.mask(ctx.authorize('server') ? ctx.args.level||ctx.args.opts[0] : '');
+    let mask = this.scribe.mask(ctx.authorize('server') ? ctx.args.level||ctx.args.opts?.[0] : '');
     return { msg: `Scribe mask: ${mask}`, mask: mask };
 };
 
@@ -85,7 +85,7 @@ function scribeMask(ctx) {
 async function sendMail(msg) {
     let site = this;
     let scribble = this.scribe;
-    let addressBook = site.db.users.query('$contacts',{ref:'.+'}).mapByKey(v=>v.email);
+    let addressBook = await site.db.users.query('$contacts',{ref:'.+'}).mapByKey(v=>v.email);
     let letter = {from: msg.from ? msg.from.includes('@')?msg.from:addressBook[msg.from] : '', subject: msg.subject||msg.subj };
     let timestamp = msg.time ? '['+new Date().toISOString()+']' : '';
     let header = msg.header || msg.hdr || (msg.id||msg.time) ? msg.id+timestamp+':\n' : '';
@@ -101,6 +101,17 @@ async function sendMail(msg) {
 };
 
 /**
+ * @function notify site specific preprocessor to translate user identities into valid subscriber
+ *   IDs and handle subscriptions and notifications
+ * @param {object} msg object containing notification details
+ * @return {object} a report summary and details 
+ */
+async function notify(msg) {
+  //
+  return await ntfy(msg);
+}
+
+/**
  * @function sendText site specific preprocessor to translate user identities into valid phone numbers
  * @param {object} msg text message containing text and identities to which it is sent
  * @return {object} a report summary and queue details 
@@ -108,7 +119,7 @@ async function sendMail(msg) {
 async function sendText(msg) {
     let site = this;
     let scribble = this.scribe;
-    let phoneBook = site.db.users.query('$contacts',{ref:'.+'}).mapByKey(v=>v.phone);
+    let phoneBook = await site.db.users.query('$contacts',{ref:'.+'}).mapByKey(v=>v.phone);
     let tmsg = { callback: msg.callback, id: msg.id || '' };    // format optional header with id and/or time
     tmsg.timestamp = msg.time ? '['+new Date().toISOString()+']' : '';
     tmsg.body = msg.body || ((msg.header || msg.hdr || ((tmsg.id||tmsg.timestamp) ? tmsg.id+tmsg.timestamp+':\n' : '')) + msg.text);
@@ -133,23 +144,22 @@ function twilio(ctx) {
     if (rpt.MessageStatus=='undelivered') {
         let notice = `Message to ${rpt.To} failed, ref: ${rpt.MessageSid}`;
         scribble.warn(`Action[twilio]: ${notice}`);
-        sms({contact: ctx.args.opts[1], text: notice})
+        sms({contact: ctx.args.opts?.[1], text: notice})
           .then(data=>{ scribble.log(`Twilio callback made to '${ctx.args.opts?.[1]}' for ${rpt.MessageSid}`); })
           .catch(err=>{ scribble.error(`Action[twilio]: ${err}`); }); 
     };
     return "<Response></Response>"; // empty XML response == 'OK'
 };
 
-
 async function ask(db,ctx) {
     let scribble = this.scribe;
     scribble.trace(`ask: ${ctx.args.recipe} ${print(ctx.args)}`);
-    let recipe = db.lookup(ctx.args.recipe||'');    // get recipe
+    let recipe = await db.retrieve(ctx.args.recipe||'');    // get recipe
     scribble.trace(`recipe: ${print(recipe,60)}`);
     if (verifyThat(recipe,'isEmpty')) return await ctx.next();
     let auth = recipe.auth instanceof Array ? recipe.auth[0] : recipe.auth;
     if (auth && !ctx.authorize(auth)) throw 401;  // check auth
-    if (!recipe.file) return db.query(recipe,{}.mergekeys(ctx.args),ctx.user);     // synchronous query from loaded db
+    if (!recipe.file) return await db.query(recipe,{}.mergekeys(ctx.args),ctx.user);    // query from loaded db
     scribble.trace(`ask: asynchronous response...`);
     return db.recall(recipe,{}.mergekeys(ctx.args),ctx.user);	// async external db operation
 };
@@ -157,11 +167,11 @@ async function ask(db,ctx) {
 async function tell(db,ctx) {
     let scribble = this.scribe;
     scribble.trace(`tell: ${ctx.args.recipe} ${print(ctx.args)}`);
-    let recipe = db.lookup(ctx.args.recipe||'');    // get recipe
+    let recipe = await db.retrieve(ctx.args.recipe||'');    // get recipe
     if (verifyThat(recipe,'isEmpty')) return await ctx.next();
     let auth = recipe.auth instanceof Array ? recipe.auth[1] : recipe.auth;
     if (auth && !ctx.authorize(auth)) throw 401;  // check auth
-	if (!recipe.file) return db.modify(recipe,ctx.request.body,ctx.user);
+	if (!recipe.file) return await db.modify(recipe,ctx.request.body,ctx.user);
     scribble.trace(`tell: asynchronous response...`);
     return db.store(recipe,ctx.request.body,ctx.user);	// async external db operation
 };
@@ -195,11 +205,11 @@ async function patch(db,ctx) {
                     rpt.msg += (rpt.msg ? '<br>':'') +`Created: ${backup}`;
                     break;
                 case 'archive':
-                    let r = db.lookup(i.recipe);
+                    let r = await db.retrieve(i.recipe);
                     if (!r.archive) throw 'Bad request, no archive found in archive recipe';
                     if (!r.collection) throw 'Bad request, no collection found in archive recipe';
                     if (!r.parts) throw 'Bad request, no expression found in archive recipe';
-                    let [archived,preserved] = jsonata(r.parts).evaluate(db.db(),i.bindings);
+                    let [archived,preserved] = await jsonata(r.parts).evaluate(db.db(),i.bindings);
                     db.db(r.archive,'@',archived);
                     db.db(r.collection,'$',preserved);
                     db.changed();
@@ -248,7 +258,7 @@ async function patch(db,ctx) {
 async function stats(db,ctx) {
     let scribble = this.scribe;
     scribble.trace(`stat: ${ctx.args.recipe} ${print(ctx.args)}`);
-    let recipe = db.lookup(ctx.args.recipe||'');    // get recipe
+    let recipe = await db.retrieve(ctx.args.recipe||'');    // get recipe
     if (verifyThat(recipe,'isEmpty')) return await ctx.next();
     if (!recipe.root) throw {code: 500, detail: "upload ERROR: bad recipe precheck -- no root!:"};
     let auth = recipe.auth instanceof Array ? recipe.auth[1] : recipe.auth;
@@ -269,7 +279,7 @@ async function stats(db,ctx) {
 async function upload(db,ctx) {
     let scribble = this.scribe;
     scribble.trace(`upload: ${ctx.args.recipe} ${print(ctx.args)}`);
-    let recipe = db.lookup(ctx.args.recipe||'');    // get recipe
+    let recipe = await db.retrieve(ctx.args.recipe||'');    // get recipe
     if (verifyThat(recipe,'isEmpty')) return await ctx.next();
     if (!recipe.root) throw {code: 500, detail: "upload ERROR: bad recipe precheck -- no root!:"};
     let auth = recipe.auth instanceof Array ? recipe.auth[1] : recipe.auth;
@@ -314,7 +324,7 @@ async function upload(db,ctx) {
 async function msgList(db,ctx) {
     let scribble = this.scribe;
     scribble.trace(`msgList: ${ctx.args.recipe} ${print(ctx.args)}`);
-    let recipe = db.lookup(ctx.args.recipe||'');    // get recipe
+    let recipe = await db.retrieve(ctx.args.recipe||'');    // get recipe
     if (verifyThat(recipe,'isEmpty')) return await ctx.next();
     let auth = recipe.auth instanceof Array ? recipe.auth[1] : recipe.auth;
     if (auth && !ctx.authorize(auth)) throw 401;  // check auth
@@ -327,12 +337,12 @@ async function msgList(db,ctx) {
 async function msgLog(db,ctx) {
     let scribble = this.scribe;
     scribble.trace(`msgLog: ${ctx.args.recipe} ${print(ctx.args)}`);
-    let recipe = db.lookup(ctx.args.recipe||'');    // get recipe
+    let recipe = await db.retrieve(ctx.args.recipe||'');    // get recipe
     if (verifyThat(recipe,'isEmpty')) return await ctx.next();
     if (verifyThat(ctx.request.body,'isArrayOfTrueObjects')) {
         // [{ref:<id>, record:null},...] to delete messages
         if (!ctx.authorize('server')) throw 403; // requires authorization
-        return db.modify(recipe,ctx.request.body,ctx.user);
+        return await db.modify(recipe,ctx.request.body,ctx.user);
     };
     // otherwise add a validated message...
     let { epoch, salt, hash, msg, error=0, details='', file='' } = ctx.request.body;
@@ -342,7 +352,7 @@ async function msgLog(db,ctx) {
     let text = `${recipe.secret} ${epoch} ${salt} ${error} ${msg} ${details} ${file}`;
     if (sha256(text)!==hash) throw 403; // hash must match
     let data = [null, recipe.name.slice(1), now.style('iso'), error, msg||'', details||'',file||''];
-    return db.modify(recipe,[{ref:null,record:data}],ctx.user); // save message
+    return await db.modify(recipe,[{ref:null,record:data}],ctx.user); // save message
 };
 
 /**
@@ -353,13 +363,14 @@ async function msgLog(db,ctx) {
 apiware.api = function api(options={}) {
     let site = this;
     let scribble = this.scribe;
-    let db = options.database ? (typeof options.database=='string' ? site.db[options.database] : new jxDB(options.database)) : site.db.site;
+    let db = options.database ? (typeof options.database=='string' ? site.db[options.database] : new ajxDB(options.database)) : site.db.site;
     if (!db) scribble.fatal('Required database NOT defined for Homebrew API middleware!');
-    scribble.trace(`Homebrew API middleware configured to use ${db.file} database.`);
-    scribble.info(`Homebrew API middleware initialized with route '${options.route}'...`);
+    scribble.log(`Homebrew API middleware configured to use ${db.file} database.`);
+    scribble.log(`Homebrew API middleware initialized with route '${options.route}'...`);
     return async function apiCW(ctx) {
         scribble.trace(`api route[${ctx.routing.route.method}]: ${ctx.routing.route.route}`);
-        let prefix = ctx.request.params.recipe ? ctx.request.params.recipe[0] : '';
+        let recipe = ctx.args.recipe;
+        let [prefix, action] = recipe ? [recipe[0],recipe.slice(1)] : ['',''];
         switch (prefix) {
             case '$':
                 if (ctx.verbIs('get')) return await ask.call(site,db,ctx)
@@ -367,13 +378,15 @@ apiware.api = function api(options={}) {
                 if (ctx.verbIs('patch')) return await patch.call(site,db,ctx)
                 throw 405;
             case '@':   // built-in actions (defined as 'recipe' paramter field)
-                scribble.trace(`${ctx.request.method}: ${ctx.request.params.recipe} =>${ctx.request.body}`);
-                if (ctx.request.method!=='post') throw 405;
-                switch (ctx.request.params.recipe.slice(1)) {
+                scribble.trace(`${ctx.request.method}: ${recipe} =>${ctx.request.body}`);
+                if (ctx.request.method!=='post' && action!=='ntfy') throw 405;
+                switch (action) {
                     case "scribe": return scribeMask.call(site,ctx);
                     case "mail":
                         if (!ctx.authorize('contact')) throw 401;
                         return await sendMail.call(site,ctx.request.body||{});
+                    case "ntfy":
+                        return await notify.call(site,ctx.request.body||{});
                     case "text":
                         if (!ctx.authorize('contact')) throw 401;
                         return await sendText.call(site,ctx.request.body||{});

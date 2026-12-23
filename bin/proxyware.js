@@ -11,20 +11,19 @@
  */
 
 
-
-
-
 ///*************************************************************
 /// Dependencies...
-const exec = require('util').promisify(require('child_process').exec);
-const http = require('http');
-const https = require('https');
-const httpProxy = require('http-proxy');
-const tls = require('tls');
-const fs = require('fs');
+const exec = require('node:util').promisify(require('node:child_process').exec);
+const http = require('node:http');
+const https = require('node:https');
+const tls = require('node:tls');
+const fs = require('node:fs');
+const httpProxy = require('http-proxy-3');
 const fsp = fs.promises;
-const { blacklist, httpStatusMsg, Scribe, statistics } = require('./workers');
+const Scribe = require('./scribe');
+const { blacklist, httpStatusMsg, statistics } = require('./workers');
 const WebSocketApp = require('./wsApp');
+
 
 ///*************************************************************
 /// worker definitions...
@@ -45,30 +44,32 @@ let proxyRouter = (tag) => {
         } catch (e) {self.scribble.error('Exception terminating response!:',e.toString())};
 
     });
+
     return function router(req,res) {
         let [host, method, url] = [(req.headers.host||'').split(':')[0], req.method, req.url];
         let route = self.routes[host] || self.routes['*.' + host.substr(host.indexOf('.')+1)];
         let ip = req.headers['x-forwarded-for']||req.connection.remoteAddress||'?';
-        if (route) {
-            statistics.inc(self.tag,'served');
-            self.scribble.debug(`Proxy ${ip} -> ${host} -> ${method} ${url} (${route.host}:${route.port})`);
-            try {
+        try {
+            if (route) {
+                statistics.inc(self.tag,'served');
+                self.scribble.log(`Proxy ${ip} -> ${host} -> ${method} ${url} (${route.host}:${route.port})`);
+                if (url.length > self.maxURL) throw 'MAX URL';
                 self.proxy.web(req, res, {target: route});
-            } catch(e) {
-                res.end(); // trap malformed (hacking) requests 
-            };
-        } else {
-            let localIP = ip.match(/(?:192\.168|127\.\d+|10\.\d+|169\.254)\.\d+\.\d+$/);
+            } else {
+                let localIP = ip.match(/(?:192\.168|127\.\d+|10\.\d+|169\.254)\.\d+\.\d+$/);
+                if (!localIP || self.cfg.verbose) throw 'NO ROUTE'; // ignore diagnostics for local addresses unless verbose
+                res.end();
+            };  
+        } catch(e) {
             let probes = statistics.inc(self.tag,'probes');
-            if (!localIP) {
-                let perIP = blacklist.inc(self.tag,ip);
-                statistics.inc('blacklist',self.tag);
-                self.scribble.debug(`BLACKLISTED PROXY ROUTE[${probes},${perIP}]: ${ip} -> ${host} -> ${method} ${url}`);
-                self.scribble.dump(`  Headers: ${JSON.stringify(req.headers)}`);
-            } else if (self.cfg.verbose) { // ignore diagnostics for local addresses unless verbose
-                self.scribble.debug(`NO PROXY ROUTE ${ip} -> ${host} -> ${method} ${url}`);
-            };
-            res.end(); // invalid routes close connection!
+            let perIP = blacklist.inc(self.tag,ip);
+            statistics.inc('blacklist',self.tag);
+            let msg = (e==='MAX URL') ? 'MAX URL LENGTH EXCEEDED!' : (e==='NO ROUTE') ? 'NO PROXY ROUTE!' : 'MALFORMED URL!';
+            self.scribble.note(`BLACKLISTED PROXY ROUTE[${probes},${perIP}]: ${ip} -> ${host} -> ${method}: ${msg}`);
+            self.scribble.dump(`BLACKLISTED PROXY ROUTE[${probes},${perIP}]: ${ip} -> ${host} -> ${method} ${url}`);
+            self.scribble.dump(`  Error: ${msg}`)
+            self.scribble.dump(`  Headers: ${JSON.stringify(req.headers)}`); 
+            res.end(); // trap malformed (hacking) requests 
         };
     };
 };
@@ -80,7 +81,7 @@ let sslContext = async function sslContext(tag) {
     try {
         if (self.ssl.changed) {
             for (let k in self.ssl.files) {
-                self.scribble.log(`Loading TLS '${k}': ${self.ssl.files[k]}`);
+                self.scribble.debug(`Loading TLS '${k}': ${self.ssl.files[k]}`);
                 self.ssl.data[k] = await fsp.readFile(self.ssl.files[k], 'utf8');
             };
             self.ssl.changed = false;
@@ -91,7 +92,7 @@ let sslContext = async function sslContext(tag) {
             self.scribble.info('SSL Certificate valid until:',exp);
             statistics.set('proxy',self.tag,{expires: exp, loaded: now, tag: self.tag});
             self.ssl.context = tls.createSecureContext(self.ssl.data);
-            self.scribble.trace('SSL context created successfully!');
+            self.scribble.log('SSL context created successfully!');
         };
     } catch (e) {
         self.scribble.error(`Secure Proxy[${self.tag}] key/certificate file error`); 
@@ -104,12 +105,13 @@ let sslContext = async function sslContext(tag) {
 let Proxy = async function(config) {
     let tag = config.tag;
     let scribble = Scribe(tag);
-    let pOptions = {ws: false, hostnameOnly: true, xfwd: true}.mergekeys(config.options);
+    let pOptions = {ws: false, hostnameOnly: true, maxURL: 100, xfwd: true}.mergekeys(config.options);
     let proxy = httpProxy.createServer(pOptions);
     proxies[tag] = { 
         cfg: config, 
         db: config.db,
-        isSecure: !!config.ssl, 
+        isSecure: !!config.ssl,
+        maxURL: pOptions.maxURL,
         proxy: proxy, 
         routes: config.routes, 
         scribble: scribble, 

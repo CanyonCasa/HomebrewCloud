@@ -70,6 +70,9 @@
  *  notes:
  *    1. The realm is simply an adjustment and doesn't differentiate actual datetime value provided. That is,
  *       if a localtime value is provide and 'local' realm specified it will (inccorectly) adjust the time
+ *          utc time with local realm --> local time
+ *          local time with utc realm --> utc time
+ *          time with no realm        --> time
  *    2. If frmt = 'form', assumes 'local' realm (default)
  *
  * @example...
@@ -94,7 +97,7 @@ if (!Date.prototype.style) Date.prototype.style = function(frmt,realm) {
         form: 'YYYY-MM-DD hh:mm',
         http: 'XD, DD XM YYYY hh:mm:ss "GMT"',
         nice: 'XD XM D YYYY h:mma',
-        scribe: 'MM-DDT0h:mm:ssa',
+        scribe: 'MM-DDT0h:mm:ss.xa',
         stamp: 'YMMDDThhmmss'
     };
     let r =  String(realm||'').toLowerCase();   // validate params
@@ -108,7 +111,7 @@ if (!Date.prototype.style) Date.prototype.style = function(frmt,realm) {
     switch (f) {
         case 'iso': return (sign==1) ? base.replace(/z/i,zx) : base;    // ISO (Zulu time) or ISO-like localtime
         case 'form': return dx.style(styles.form).split(' ');     // values for form inputs
-        case 'stamp': return dx.style(styles.stamp);              // filespec safe timestamp
+        //case 'stamp': return dx.style(styles.stamp);              // filespec safe timestamp
         case '':  // object of date field values
             var [Y,M,D,h,m,s,ms] = base.split(/[\-:\.TZ]/);
             let ef = +dx*0.001;
@@ -123,13 +126,12 @@ if (!Date.prototype.style) Date.prototype.style = function(frmt,realm) {
             if (key!=='iso') styles[key] = value;
             return dx.style(key,realm);
         default:  // other defined or arbitrary formats
-            if (f in styles) return dx.style(styles[f]);    // other defined styles
-            // any arbitrary format...
+            let fx = (f in styles) ? styles[f] : frmt;
             function pad(s,d=2) { return ('00'+s).slice(-d); };
             let tkn = dx.style();   // create substituion tokens object and then embellish
             tkn['YYYY']=tkn.Y; tkn['hh']=pad(tkn['h']); if (tkn['h']>12) tkn['h']%=12; tkn['x']=pad(tkn['x'],3);
             // if match in tkn, replace; if match w/o leading 0 in tkn; replace with padded value; otherwise assume quoted text
-            return (frmt).replace(RE,$0=>$0 in tkn ? tkn[$0] : $0.slice(1) in tkn ? pad(tkn[$0.slice(1)]) : $0.slice(1,-1));
+            return (fx).replace(RE,$0=>$0 in tkn ? tkn[$0] : $0.slice(1) in tkn ? pad(tkn[$0.slice(1)]) : $0.slice(1,-1));
     };
 };
 
@@ -161,6 +163,18 @@ if (!Date.prototype.humanTime) Date.prototype.humanTime = function(difference) {
             for (let key in obj) if (f(obj[key],key,obj)) tmp[key] = obj[key];
             return tmp;
         },
+    enumerable: false
+});
+
+/**
+ * @function hasKey object equivalent of Array.prototype.includes
+ * @memberof Object
+ * @param {string} key - key tested
+ * @return {boolean} - key found
+ * @info result references source object
+ */
+if (!Object.hasKey) Object.defineProperty(Object.prototype,'hasKey', {
+    value: function(key) { return Object.keys(this).includes(key); },
     enumerable: false
 });
 

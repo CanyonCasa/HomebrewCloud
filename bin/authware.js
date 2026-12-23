@@ -1,7 +1,7 @@
 /*
   Module to consolidate authentication routines for reuse...
 */
-const https = require('https');
+const https = require('node:https');
 const { asList, base64, hash, print, verifyThat } = require('./helpers');
 const { auth, jwt, logins } = require('./workers');
 
@@ -13,8 +13,8 @@ const { auth, jwt, logins } = require('./workers');
 let addUserCandy = (db) => {
     let proto = Object.getPrototypeOf(db);
 	if (!proto.getUser) {
-		proto.getUser = function getUser(usr) { return this.query('$userByUsername',{username:usr.toLowerCase()}) };
-		proto.chgUser = function chgUser(usr,data) { return this.modify('$users',[{ref: usr.toLowerCase(), record: data}]) };
+		proto.getUser = async function getUser(usr) { return await this.query('$userByUsername',{username:usr.toLowerCase()}) };
+		proto.chgUser = async function chgUser(usr,data) { return await this.modify('$users',[{ref: usr.toLowerCase(), record: data}]) };
 	};
     return db;
 };
@@ -40,7 +40,7 @@ let authorize = (allowed,memberOf) => { // user authenticated if this gets calle
 function refer(ctx) {
     return new Promise((resolve,reject)=>{
         let headers = { authorization:  ctx.request.HEADERS.authorization, accept: '*/*' };
-        const req = https.request(this.authServer,{headers: headers},reply=>{
+        const req = https.request(this.authServer, {headers}, reply=>{
             ctx.headers(reply.headers);
             let data = '';
             reply.on('data', (chunk) => { data += chunk; });
@@ -88,7 +88,7 @@ async function authenticate(ctx) {
             } catch(e) { return failed(header.username,'referal failed', { code: 500, msg: e.toString() }) };
         } else {
             if (!header.username && !header.password) return failed(header.username,'failed invalid', { code: 401, msg: 'Invalid authentication credentials' });
-            let user = usersDB.getUser(header.username);
+            let user = await usersDB.getUser(header.username);
             if (verifyThat(user,'isEmpty')) return failed(header.username,'failed user', { code: 401, msg: 'Invalid user credentials' });
             if (user.status!=='ACTIVE') return failed (user.username,'failed inactive', { code: 401, msg: 'Inactive user' });
             let valid = await validate(header,user);
@@ -101,7 +101,7 @@ async function authenticate(ctx) {
                     user.credentials.oldHash = user.credentials.hash;
                     user.credentials.hash = await auth.genHashPW(header.password);
                     scribble.trace(`authenticate: updating ${user.username} credentials `);
-                    usersDB.chgUser(user.username,{credentials: user.credentials});
+                    await usersDB.chgUser(user.username,{credentials: user.credentials});
                 } else {
                     return failed(user.username,'failed login', { code: 401, msg: 'Authentication failed!' });
                 };

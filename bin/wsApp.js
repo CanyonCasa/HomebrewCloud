@@ -31,8 +31,9 @@
 */
 
 const WebSocket = require('ws');
+const Scribe = require('./scribe');             // transcripting
 const { asList, distinct, parseURL, print, verifyThat } = require('./helpers');
-const { jwt, Scribe } = require('./workers');            // higher level service workers
+const { jwt } = require('./workers');           // higher level service workers
 const { authorize } = require('./authware');
 
 let uuid4 = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, 
