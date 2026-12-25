@@ -86,9 +86,9 @@ module.exports = function Scribe(config={}) {
         scribe.tag = config.tag || scribe.tag;
         scribe.verbose = config.verbose || scribe.verbose;
         scribe.mask(config.mask);
-        scribe.transcript = ({}).mergekeys(scribe.transcript).mergekeys(config.transcript||{});
+        scribe.transcript = ({}).mergeKeys(scribe.transcript).mergeKeys(config.transcript||{});
     };
     let tag = (typeof config === 'string') ? config : scribe.tag;
 
-    return Object.create(scribePrototype).mergekeys({ tag: scribe, label: tag.toUpperCase().padEnd(8) });
+    return Object.create(scribePrototype).mergeKeys({ tag: scribe, label: tag.toUpperCase().padEnd(8) });
 };

@@ -176,9 +176,9 @@ nativeware.account = function account(options={}) {
 								};
                                 record.credentials = safe;
                                 self.scribe.trace(`user record[${record.username}] ==> ${print(record,40)}`);
-                                let entry = {member: '', status: 'PENDING'}.mergekeys(record);
+                                let entry = {member: '', status: 'PENDING'}.mergeKeys(record);
                                 // can't change one's own membership or status only manager/admin can...
-                                if (exists) entry.mergekeys({member: existing.member, status: existing.status});
+                                if (exists) entry.mergeKeys({member: existing.member, status: existing.status});
                                 if (manager) {
                                     entry.status = record.status || entry.status;
                                     entry.member = record.member || entry.member;

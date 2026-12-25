@@ -75,7 +75,7 @@ let gracefulExit = function (code=1) { // graceful exit call...
  * @param {number} [options.delay] - callback called on gracefull exit
  * @return internal cleanup object for confirmation
  */
-workers.cleanupProcess = (options={}) => { cleanup.mergekeys(options); return cleanup; };
+workers.cleanupProcess = (options={}) => { cleanup.mergeKeys(options); return cleanup; };
 
 
 ///*************************************************************
@@ -354,7 +354,7 @@ async function listFolder(dir, options={}) {
             if (fso) {
                 if (fso.type == 'dir' && !recursive) continue;
                 if (fso.type == 'dir') {
-                    fso.listing = await listFolder(spec,options.mergekeys({location: fso.location+'/', recursive: recursive}));
+                    fso.listing = await listFolder(spec,options.mergeKeys({location: fso.location+'/', recursive: recursive}));
                     if (options.flat) { listing = [...listing, ...fso.listing]; continue; };
                 };
                 if (fso.type!=='unknown' || options.unknown) listing.push(fso);
@@ -392,7 +392,7 @@ workers.mail = async function mail(msg) {
     emsg.subject = msg.subject || msg.subj || cfgMail.subject;
     let who = {to: asList(msg.to), cc: asList(msg.cc), bcc: asList(msg.bcc)}.filterByKey(lst=>lst.length);
     if (Object.keys(who).length===0) who.to = asList(cfgMail.to);
-    emsg.mergekeys(who);
+    emsg.mergeKeys(who);
     let toWhom = Object.keys(who).reduce((a,k)=>a.concat(who[k]),[]).join(', ');
     if (msg.text||msg.body) emsg.text = msg.text||msg.body;
     if (msg.html) emsg.html = msg.html;
@@ -429,7 +429,7 @@ let mimes = { // define most common mimeTypes, extend/override with configuratio
     'xml': 'application/xml'
 };
 let mimeTypesExtend = (mimeDefs={}) => {
-    mimes.mergekeys(mimeDefs);
+    mimes.mergeKeys(mimeDefs);
     Object.keys(mimes).map(e=>mimes[mimes[e]]=e);   // add keys for applications for reverse lookup of extensions
     return mimes;
 };
@@ -626,9 +626,9 @@ workers.internals = ()=>{
 module.exports = function configure(cfg={}) {
     if ((typeof cfg=='object') && cfg!==null) {
         // override local default configurations...
-        if (cfg.auth) cfgAuth.mergekeys(cfg.auth);
-        if (cfg.jwt) cfgJWT.mergekeys(cfg.jwt);
-        if (cfg.totp) cfgTOTP.mergekeys(cfg.totp);
+        if (cfg.auth) cfgAuth.mergeKeys(cfg.auth);
+        if (cfg.jwt) cfgJWT.mergeKeys(cfg.jwt);
+        if (cfg.totp) cfgTOTP.mergeKeys(cfg.totp);
         mimeTypesExtend(cfg.mimeTypes); // must be called with or w/o configuration
         // optional server extensions...
         if (cfg.mail) { // set configuration and create transport

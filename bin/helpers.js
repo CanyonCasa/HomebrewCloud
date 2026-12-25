@@ -231,7 +231,7 @@ helpers.parseURL = (url) =>{
         try {
             let [pathname,search] = url.split('?');
             let query = querystring.parse(search); // relative URL
-            tmp.mergekeys({pathname,search,query});
+            tmp.mergeKeys({pathname,search,query});
         } catch(e) {console.error(e)};
     };
     tmp.port = tmp.port || (tmp.protocol=='https:' ? 443 : (tmp.protocol=='http:' ? 80:'')); // fill in default port

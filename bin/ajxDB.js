@@ -56,7 +56,7 @@ const Scribe = require('./scribe'); // must be called externally w/cfg prior to 
 
 // "private" database interface... (assumes valid args based on internal only calls!)
 function dbWrapper(database) {
-    var dbase = {}.mergekeys(database);
+    var dbase = {}.mergeKeys(database);
 
     return function(collection, ref, value) {
         // database and collection actions...
@@ -72,7 +72,7 @@ function dbWrapper(database) {
                         if (dbase[c] instanceof Array) {
                             dbase[c] = [...dbase[c],...collection[c]];
                         } else {
-                            dbase.mergekeys(collection);
+                            dbase.mergeKeys(collection);
                         };
                     } else {
                         dbase[c] = collection[c];                   // replace existing collection
@@ -119,7 +119,7 @@ function dbWrapper(database) {
 // constructor
 function ajxDB(def={},data) {
     // default database definition; '_' collection holds cfg (i.e. schema); recipes required...
-    let dbx = {'_':{}, recipes:[]}.mergekeys(data || {});       // temp dbx, data only used for new databases
+    let dbx = {'_':{}, recipes:[]}.mergeKeys(data || {});       // temp dbx, data only used for new databases
     this.file = def.file || '_memory_';
     let exists = this.file!=='_memory_' && fs.existsSync(this.file);
     if (exists) {
@@ -138,7 +138,7 @@ function ajxDB(def={},data) {
         tag: def.tag || dbx['_'].tag || this.file.replace(/^.*[\\/]|\..*$/g, '') || 'DB',  // for reference only
         auth: def.auth || dbx['_'].auth || ''                   // auth for DB (PATCH) operations; ''==admin
     };
-    dbx['_'].mergekeys(schema);
+    dbx['_'].mergeKeys(schema);
     this.db = dbWrapper.call(this,dbx);                         // wrapper for private data interface
 
     this.scribble = Scribe(schema.tag||'db');                   // transcripting reference
@@ -159,7 +159,7 @@ function ajxDB(def={},data) {
         };
         return function(action) {
             if (typeof action==='object') {
-                watch.mergekeys(action);
+                watch.mergeKeys(action);
             } else if (action==='save') {
                 watch.saving = true;
                 clearTimeout(watch.timex);
@@ -264,17 +264,17 @@ ajxDB.prototype.query = async function query(recipeSpec, bindings=null, user={})
     // prep params... defaults (recipe.bindings) and/or query bindings may or may not be defined
     this.scribble.extra("ajxDB.query precheck OK"); 
     let params = recipe.bindings!==undefined ? Object.assign({},recipe.bindings) : null;
-    if (bindings) params = params ? params.mergekeys(bindings) : bindings;
+    if (bindings) params = params ? params.mergeKeys(bindings) : bindings;
     this.scribble.trace("ajxDB.query params",params);
     try {    
         if (params) params = jxSafe(params,recipe.scrub||'*');
         this.scribble.extra("ajxDB.query safe params",params);
-        params = params ? params.mergekeys({_: user}) : {_: user};
+        params = params ? params.mergeKeys({_: user}) : {_: user};
         this.scribble.trace(`ajxDB.query[${recipe.name}] params: ${print(params,60)}`);
         let tmp = await jsonata(recipe.expression).evaluate(this.db(),params);
         if (verifyThat(tmp,'isNotDefined')) return recipe.dflt||null;
         // workaround -> jsonata returns by reference so need to deepcopy to prevent corrupting database!
-        tmp = typeof tmp==='object' ? (tmp instanceof Array ? [] : {}).mergekeys(tmp) : tmp;
+        tmp = typeof tmp==='object' ? (tmp instanceof Array ? [] : {}).mergeKeys(tmp) : tmp;
         if (tmp instanceof Array) {
             let lmt = recipe.limit || 0;
             if (lmt && (tmp.length>Math.abs(lmt))) tmp = (lmt<0) ? tmp.slice(lmt) : tmp.slice(0,lmt);
@@ -321,7 +321,7 @@ ajxDB.prototype.modify = async function modify(recipeSpec, data, user={}) {
             this.scribble.trace(`existing: ${existing.index!==null}`);
             if (record) {
                 if (existing.index===null) { // add new record, which may have a defined ref or ref: null...
-                    let newRecord = recipe.entry instanceof Array ? record : jxCopy(recipe.entry||{}).mergekeys(record);
+                    let newRecord = recipe.entry instanceof Array ? record : jxCopy(recipe.entry||{}).mergeKeys(record);
                     // unique should return a unique index value for collection and key value applies to, such as id, tag, 0
                     let unique = recipe.unique ? await jsonata(recipe.unique).evaluate(this.db()) : {};
                     if ('key' in unique) {
@@ -334,8 +334,8 @@ ajxDB.prototype.modify = async function modify(recipeSpec, data, user={}) {
                     this.db(recipe.collection,null,safeNewRecord.record);
                     result("added",safeNewRecord.ref,this.db(recipe.collection).length-1);
                 } else {    // change existing record...
-                    let chgRecord = recipe.entry instanceof Array ? record : {}.mergekeys(existing.record).mergekeys(record);
-                    let safeRecord = {index: existing.index}.mergekeys(jxSafe({ref: ref, record: chgRecord},recipe.filter||'*'));
+                    let chgRecord = recipe.entry instanceof Array ? record : {}.mergeKeys(existing.record).mergeKeys(record);
+                    let safeRecord = {index: existing.index}.mergeKeys(jxSafe({ref: ref, record: chgRecord},recipe.filter||'*'));
                     this.scribble.dump(`ajxDB.modify[chg ${recipe.name}]: ${print(safeRecord)}}`);
                     this.scribble.trace(`ajxDB.modify[chg ${recipe.name}]: ${print(safeRecord,40)}}`);
                     this.db(recipe.collection,existing.index,safeRecord.record);
@@ -375,8 +375,8 @@ ajxDB.prototype.recall = async function recall(recipeSpec, bindings=null, user={
         throw {code: 500, detail: "ajxDB.recall ERROR: bad recipe precheck -- no file!:"};      
     };
     // prep params... defaults (recipe.bindings) and/or query bindings may or may not be defined
-    let params = {}.mergekeys(recipe.bindings).mergekeys(bindings);
-    params = (jxSafe(params,recipe.scrub||'*')).mergekeys({_: user});
+    let params = {}.mergeKeys(recipe.bindings).mergeKeys(bindings);
+    params = (jxSafe(params,recipe.scrub||'*')).mergeKeys({_: user});
     this.scribble.trace(`ajxDB.recall[${recipe.name}] params: ${print(params,60)}`);
     try {
 		let results = [];

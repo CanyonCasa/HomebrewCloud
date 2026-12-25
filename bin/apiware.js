@@ -61,8 +61,8 @@ function info(ctx) {
         case 'info':
         default:
             let info = { ip: {raw: raw, v4: v4, v6: v6, port: port}, date: dx };
-            info.mergekeys(ok?internals():{statistics:internals().statistics});
-            if (ok) info.mergekeys({cfg: this, ctx: ctx});
+            info.mergeKeys(ok?internals():{statistics:internals().statistics});
+            if (ok) info.mergeKeys({cfg: this, ctx: ctx});
             return info;
     };
 };
@@ -159,9 +159,9 @@ async function ask(db,ctx) {
     if (verifyThat(recipe,'isEmpty')) return await ctx.next();
     let auth = recipe.auth instanceof Array ? recipe.auth[0] : recipe.auth;
     if (auth && !ctx.authorize(auth)) throw 401;  // check auth
-    if (!recipe.file) return await db.query(recipe,{}.mergekeys(ctx.args),ctx.user);    // query from loaded db
+    if (!recipe.file) return await db.query(recipe,{}.mergeKeys(ctx.args),ctx.user);    // query from loaded db
     scribble.trace(`ask: asynchronous response...`);
-    return db.recall(recipe,{}.mergekeys(ctx.args),ctx.user);	// async external db operation
+    return db.recall(recipe,{}.mergeKeys(ctx.args),ctx.user);	// async external db operation
 };
 
 async function tell(db,ctx) {
@@ -271,8 +271,8 @@ async function stats(db,ctx) {
     let lst = stats.isDirectory() ? await fsp.readdir(fspec) : null;
     let isProps = getAllMethods(stats).filter(m=>m.startsWith('is')).reduce((obj,p)=>{obj[p]=stats[p]();return obj;},{});
     return ({ recipe: recipe.name, path: opts.join('/'), file: leaf, listing: lst })
-        .mergekeys(stats.mapByKey(v=>v instanceof Date ? v.toISOString() : v)
-        .mergekeys(isProps).filterByKey((v,k)=>!recipe.stats||recipe.stats.includes(k)));
+        .mergeKeys(stats.mapByKey(v=>v instanceof Date ? v.toISOString() : v)
+        .mergeKeys(isProps).filterByKey((v,k)=>!recipe.stats||recipe.stats.includes(k)));
 };
 
 // post ~recipe handler for file uploads...

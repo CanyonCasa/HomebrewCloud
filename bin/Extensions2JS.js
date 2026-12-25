@@ -52,7 +52,7 @@
  *    'http':   HTTP Date header format, per RFC7231
  *    'iso':    "YYYY-MM-DD'T'hh:mm:ssZ", JavaScript standard, not mutable
  *    'nice':   "XD XM" D YYYY h:mma", concise human readable format, i.e Sun Apr 7 2024 8:37AM 
- *    'scribe': "MM-DDT0h:mm:ssa", concise format for transcripts
+ *    'scribe': "MM-DDT0h:mm:ss.xa", concise format for transcripts
  *    'stamp:   filespec safe timestamp string, '20161207T212211Z'
  *    'NEW'     "NEW:key:value" will define a new format keyword or change an existing format, note iso is not mutable
  *  notes:
@@ -100,18 +100,18 @@ if (!Date.prototype.style) Date.prototype.style = function(frmt,realm) {
         scribe: 'MM-DDT0h:mm:ss.xa',
         stamp: 'YMMDDThhmmss'
     };
-    let r =  String(realm||'').toLowerCase();   // validate params
-    let f = (frmt && frmt.startsWith('NEW')) ? 'NEW' : String(frmt||'').toLowerCase();
+    if (isNaN(+this)) return '';
+    let rlm =  String(realm||'').toLowerCase();   // validate params
+    let fstr = (frmt && frmt.startsWith('NEW')) ? 'NEW' : String(frmt||'').toLowerCase();
     // adjustment sign: local=1; utc=-1; no change=0
-    var sign = (r==='local' || (f==='form' && r==='')) ? 1 : r==='utc' ? -1 : 0;
+    var sign = (rlm==='local' || (fstr==='form' && rlm==='')) ? 1 : rlm==='utc' ? -1 : 0;
     var dx = new Date(+this-sign*this.getTimezoneOffset()*60*1000); // adjust time to realm
     var zone = dx.toString().split('(')[1].replace(')','');
     var zx = zone.replace(/[a-z ]/g,'');
     var base = dx.toISOString();
-    switch (f) {
+    switch (fstr) {
         case 'iso': return (sign==1) ? base.replace(/z/i,zx) : base;    // ISO (Zulu time) or ISO-like localtime
         case 'form': return dx.style(styles.form).split(' ');     // values for form inputs
-        //case 'stamp': return dx.style(styles.stamp);              // filespec safe timestamp
         case '':  // object of date field values
             var [Y,M,D,h,m,s,ms] = base.split(/[\-:\.TZ]/);
             let ef = +dx*0.001;
@@ -126,7 +126,7 @@ if (!Date.prototype.style) Date.prototype.style = function(frmt,realm) {
             if (key!=='iso') styles[key] = value;
             return dx.style(key,realm);
         default:  // other defined or arbitrary formats
-            let fx = (f in styles) ? styles[f] : frmt;
+            let fx = (fstr in styles) ? styles[fstr] : frmt;
             function pad(s,d=2) { return ('00'+s).slice(-d); };
             let tkn = dx.style();   // create substituion tokens object and then embellish
             tkn['YYYY']=tkn.Y; tkn['hh']=pad(tkn['h']); if (tkn['h']>12) tkn['h']%=12; tkn['x']=pad(tkn['x'],3);
@@ -196,11 +196,11 @@ if (!Object.hasKey) Object.defineProperty(Object.prototype,'hasKey', {
 });
 
 /**
- * @function mergekeys recursively merge keys of an object into an existing object with merged object having precedence
+ * @function mergeKeys recursively merge keys of an object into an existing object with merged object having precedence
  * @param {{}} merged - object merged into source object, MUST NOT BE CIRCULAR!
  * @return {{}} - object representing merger of source and merged (mutates source, but has no reference to merged) 
  */ 
-if (!Object.mergekeys) Object.defineProperty(Object.prototype,'mergekeys', {
+if (!Object.mergeKeys) Object.defineProperty(Object.prototype,'mergeKeys', {
     value: 
         function(merged={},except=[]) {
             const isObj = (obj) => (typeof obj==='object') && (obj!==null) && !(obj instanceof RegExp);
@@ -208,7 +208,7 @@ if (!Object.mergekeys) Object.defineProperty(Object.prototype,'mergekeys', {
                 Object.keys(merged).filter(k=>!except.includes(k)).forEach(key=>{
                     if (isObj(merged[key])) {
                         this[key] = this[key] || (merged[key] instanceof Array ? [] : {}); // init new object if doesn't exist
-                        this[key].mergekeys(merged[key]); // new object so recursively merge keys
+                        this[key].mergeKeys(merged[key]); // new object so recursively merge keys
                     } else {
                         this[key] = merged[key];          // just replace with or insert merged key, even if null
                     };

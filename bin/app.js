@@ -29,7 +29,7 @@ const customware = (()=>{ try { return require('./customware'); } catch (e) { re
  */
 function App(context) {
     // context: { cfg: {...}, secure: <boolean>, shared: {db:{...}, headers:{...}}, tag: <string> }
-    this.mergekeys({cfg: context.cfg, isSecure: context.secure, routes: [], shared: context.shared, tag: context.tag});
+    this.mergeKeys({cfg: context.cfg, isSecure: context.secure, routes: [], shared: context.shared, tag: context.tag});
     this.scribe = Scribe(context.tag);
     this.db = context.shared.db.mapByKey(connection=>connection);   // reference any shared db conections, can't be merged
     (context.cfg.databases||{}).mapByKey((def,tag)=>{ def.tag = def.tag || tag; this.db[tag] = new ajxDB(def); }); // add new db's
@@ -95,7 +95,7 @@ App.prototype.build = function() {
  */
 App.prototype.start = function start() {
     try {
-        let siteHeaders = {}.mergekeys(this.shared.headers).mergekeys(this.cfg.headers); // merge server and site headers
+        let siteHeaders = {}.mergeKeys(this.shared.headers).mergeKeys(this.cfg.headers); // merge server and site headers
         let prepRequest = serverware.defineRequestPreprocessor.call(this,this.cfg);
         let sendResponse = serverware.defineResponseProcesser.call(this,this.cfg);
         let handleError = serverware.defineErrorHandler.call(this,this.cfg);

@@ -87,7 +87,7 @@ let parseRequestProperties = (req) => {
           contentType=='application/octet-stream' ? 'octet' : '',
         original: { host: host, href: `${protocol}://${host}${url}`, protocol: protocol, url: url }
     };
-    rx.mergekeys(parseURL(rx.original.href));
+    rx.mergeKeys(parseURL(rx.original.href));
     let verbChk = (v,m) => v==m || (v=='get'&&m=='head') || v=='any';
     let verbIs = vs=>asList(vs).some(v=>verbChk(v.toLowerCase(),rx.method));
     return { debug: debug, request: rx, verbIs: verbIs };
@@ -320,7 +320,7 @@ function bodyParseUrlEnc(req,ctx,options) {
 async function bodyParse(req,ctx,options) {
     let self = this;
     let scribble = this.scribe;
-    let opts = ({}).mergekeys(options);
+    let opts = ({}).mergeKeys(options);
     switch (ctx.request.dataType) {
         case 'json': return await bodyParseJSON.call(self,req,ctx,opts);
         case 'urlenc': return await bodyParseUrlEnc(req,ctx,opts);
@@ -376,9 +376,9 @@ serverware.router = async function(ctx) {
         // check method and parse if defined...
         match = ctx.verbIs(ctx.routing.route.method) && (!ctx.routing.route.parse||ctx.routing.route.parse(ctx.request.pathname));
         if (!match) continue;   // null match
-        ctx.request.params.mergekeys(match);    // otherwise match groups or {} 
+        ctx.request.params.mergeKeys(match);    // otherwise match groups or {} 
     };
-    ctx.args = (ctx.args||{}).mergekeys(ctx.request.params).mergekeys(ctx.request.query);
+    ctx.args = (ctx.args||{}).mergeKeys(ctx.request.params).mergeKeys(ctx.request.query);
     return await ctx.routing.route.afunc.call(self,ctx);   // call middleware and wait for response or error
 };
 
@@ -390,7 +390,7 @@ serverware.defineRequestPreprocessor = function(cfg={}) {
     let self = this;
     let scribble = this.scribe;
     let opts = { temp: '../tmp', limits: {request: '64K', upload: '10M'},
-      log: "RQST[${ctx.request.method}]: ${ctx.request.href}" }.mergekeys(cfg.options);
+      log: "RQST[${ctx.request.method}]: ${ctx.request.href}" }.mergeKeys(cfg.options);
     let prompt = (msg,vars) => new Function("let ctx=this; return `"+msg+"`;").call(vars);  // ctx->vars->this->ctx
     let bodyParseOptions = {temp: resolveSafePath(opts.temp),
         limits: { request: asBytes(opts.limits.request), upload: asBytes(opts.limits.upload) }};
@@ -399,7 +399,7 @@ serverware.defineRequestPreprocessor = function(cfg={}) {
     return async function requestPreProcessor(req,ctx) {
         scribble.extra('requestPreProcessor entered...');
         let props = parseRequestProperties(req);    // parse request properties
-        ctx.mergekeys(props);
+        ctx.mergeKeys(props);
         if (self.authenticating && 'authorization' in ctx.request.HEADERS) {
             scribble.extra(`authenticating: ${self.authenticating}, authorization: ${ctx.request.HEADERS['authorization']}`);
             await authenticate.call(self,ctx);
@@ -419,7 +419,7 @@ serverware.defineRequestPreprocessor = function(cfg={}) {
         if (opts.rewrite) {
             let rewrite = urlRewrite(opts.rewrite,ctx.request.href);
             if (rewrite.changed) {
-                ctx.request.mergekeys(parseURL(rewrite.url));
+                ctx.request.mergeKeys(parseURL(rewrite.url));
                 scribble.log(`REWRITE -> ${rewrite.url}`);  // log rewrite
             };
         };
@@ -464,7 +464,7 @@ serverware.defineResponseProcesser = function(cfg={}) {
                 scribble.log(`Buffered response sent for ${ctx.request.pathname} (${ctx.data.contents.byteLength} bytes)`);
             };
         } else {        // treat all other responses as JSON
-            let tmp = (jxFromCircular(ctx.debug ? ({}).mergekeys(ctx) : ctx.data, false));
+            let tmp = (jxFromCircular(ctx.debug ? ({}).mergeKeys(ctx) : ctx.data, false));
             let tmpLength = tmp.length;
             ctx.headers(tmpLength>chunkSize ? {'Transfer-Encoding': 'chunked'} : {'Content-Length': tmpLength})
             ctx.headers({'Content-Type': 'application/json; charset=UTF-8'}).mapByKey((v,h)=>res.setHeader(h,v));

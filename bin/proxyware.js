@@ -105,7 +105,7 @@ let sslContext = async function sslContext(tag) {
 let Proxy = async function(config) {
     let tag = config.tag;
     let scribble = Scribe(tag);
-    let pOptions = {ws: false, hostnameOnly: true, maxURL: 100, xfwd: true}.mergekeys(config.options);
+    let pOptions = {ws: false, hostnameOnly: true, maxURL: 100, xfwd: true}.mergeKeys(config.options);
     let proxy = httpProxy.createServer(pOptions);
     proxies[tag] = { 
         cfg: config, 
@@ -150,7 +150,7 @@ let Proxy = async function(config) {
         if (config.sockets) {
             let socketRoutes = {}; // key: route, value: app
             config.sockets.mapByKey((cfg,key)=>{
-                let scfg = {tag: key, route: '/'+key, topics: []}.mergekeys(cfg);
+                let scfg = {tag: key, route: '/'+key, topics: []}.mergeKeys(cfg);
                 let sApp = null;
                 try { 
                     sApp = new (cfg.app ? require(cfg.app) : WebSocketApp)(scfg);

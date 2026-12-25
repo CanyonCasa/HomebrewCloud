@@ -69,7 +69,7 @@ const ajxDB = require('./ajxDB');             // simple JSON based database libr
 const { addUserCandy } = require('./authware');
 
 // configure shared context passed to all sites...
-let shared = { cfg: {databases:{},headers:{}}.mergekeys(cfg.shared), db: {}, headers: {} };
+let shared = { cfg: {databases:{},headers:{}}.mergeKeys(cfg.shared), db: {}, headers: {} };
 // load shared databases...
 shared.cfg.databases.mapByKey((def,tag)=>{
     def.tag = def.tag || tag;           // ensure a defined tag
@@ -79,7 +79,7 @@ shared.cfg.databases.mapByKey((def,tag)=>{
 if (shared.db.users) addUserCandy(shared.db.users);
 
 // default and configured headers; configured "x-powered-by" header overrides builtin...
-shared.headers = {"x-powered-by": `[AWS] NodeJS HomebrewCloud ${VERSION}`}.mergekeys(shared.cfg.headers)
+shared.headers = {"x-powered-by": `[AWS] NodeJS HomebrewCloud ${VERSION}`}.mergeKeys(shared.cfg.headers)
 
 // middleware libraries...
 const proxyware = require('./proxyware');    // reverse-proxy functions
@@ -101,7 +101,7 @@ scribe.debug("HomebrewClounds site setups...",activeSites);
 // prep configuration for each active site and start its app passing appropriate context...
 let siteApps = activeSites.mapByKey((sites,proxy)=>{
     return sites.map(s=>{
-        let scfg = {tag: s}.mergekeys(cfg.sites[s]); // shorthand site configuration reference with default tag
+        let scfg = {tag: s}.mergeKeys(cfg.sites[s]); // shorthand site configuration reference with default tag
         let context = { cfg: scfg, secure: !!cfg.proxies[proxy].ssl, shared: shared, tag: scfg.tag };
         let siteApp;
         if (scfg.app) {
@@ -125,7 +125,7 @@ let siteApps = activeSites.mapByKey((sites,proxy)=>{
 scribe.debug("HomebrewCloud proxy setup...");
 Promise.all(
     Object.keys(activeSites).map(p=>{
-    let pcfg = {tag: p, db: shared.db, routes: {}}.mergekeys(cfg.proxies[p]);  // shorthand site configuration
+    let pcfg = {tag: p, db: shared.db, routes: {}}.mergeKeys(cfg.proxies[p]);  // shorthand site configuration
     scribe.log(`Creating proxy[${pcfg.tag}] context...`);
     activeSites[p].forEach(s=>{ // dynamically generate active site specific routes...
         let route = {host: cfg.sites[s].host, port: cfg.sites[s].port||(pcfg.ssl?443:80)};

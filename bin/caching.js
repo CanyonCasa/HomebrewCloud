@@ -50,7 +50,7 @@ class FileEntry extends CacheEntry {
         if (data.streaming) {
             let creek = fs.createReadStream(this.spec);
             if (compressed) {
-                data.headers.mergekeys({'content-encoding': 'gzip', etag: '"'+this.tag+'-gz"'});
+                data.headers.mergeKeys({'content-encoding': 'gzip', etag: '"'+this.tag+'-gz"'});
                 let zipper = zlib.createGzip();
                 data.contents = creek.pipe(zipper);
             } else {
@@ -59,13 +59,13 @@ class FileEntry extends CacheEntry {
         } else {
             data.compressed = compressed && !!this.contents.gzip;     // only if compressed data exists
             if (data.compressed) {
-                data.headers.mergekeys({'content-encoding': 'gzip', etag: '"'+this.tag+'-gz"'});
+                data.headers.mergeKeys({'content-encoding': 'gzip', etag: '"'+this.tag+'-gz"'});
                 data.contents = this.contents.gzip;
             } else {
-                data.headers.mergekeys({etag: '"'+this.tag+'"'});
+                data.headers.mergeKeys({etag: '"'+this.tag+'"'});
                 data.contents = this.contents.raw;
             };
-            data.headers.mergekeys({'content-length': data.contents.byteLength});
+            data.headers.mergeKeys({'content-length': data.contents.byteLength});
         };
         return data;
     }
