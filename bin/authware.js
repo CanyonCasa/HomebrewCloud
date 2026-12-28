@@ -2,6 +2,7 @@
   Module to consolidate authentication routines for reuse...
 */
 const https = require('node:https');
+const URL = require('node:url');
 const { asList, base64, hash, print, verifyThat } = require('./helpers');
 const { auth, jwt, logins } = require('./workers');
 
@@ -40,6 +41,7 @@ let authorize = (allowed,memberOf) => { // user authenticated if this gets calle
 function refer(ctx) {
     return new Promise((resolve,reject)=>{
         let headers = { authorization:  ctx.request.HEADERS.authorization, accept: '*/*' };
+        //const req = https.request(this.authServer, {headers, family:4}, reply=>{ // IP4 only
         const req = https.request(this.authServer, {headers}, reply=>{
             ctx.headers(reply.headers);
             let data = '';

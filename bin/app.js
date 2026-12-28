@@ -11,6 +11,7 @@
 
 // dependencies...
 const http = require('http');
+const URL = require('node:url').URL;
 const Scribe = require('./scribe');    // higher level service workers
 const ajxDB = require('./ajxDB');
 const { addUserCandy } = require('./authware');
@@ -34,9 +35,12 @@ function App(context) {
     this.db = context.shared.db.mapByKey(connection=>connection);   // reference any shared db conections, can't be merged
     (context.cfg.databases||{}).mapByKey((def,tag)=>{ def.tag = def.tag || tag; this.db[tag] = new ajxDB(def); }); // add new db's
     // authentication setup required by auth & account middleware
-    this.authOptions = (context.cfg?.options===null || context.cfg?.options?.auth===null) ? null : (context.cfg?.options?.auth || {});
-    this.authenticating = !!this.authOptions ;
-    this.authServer = this.authOptions ? (typeof(this.authOptions)==='object' ? this.authOptions.url : this.authOptions) : null;
+    // cfg.options could be null or defined; if defined config.options auth could be null, string, or undefined (default {})
+    this.authOptions = (context.cfg.options===null || context.cfg.options?.auth===null) ? null : (context.cfg.options?.auth || {});
+    // authOptions could be null, object, empty object, or string 
+    this.authenticating = !!this.authOptions ; // true unless cfg.options or cfg.options.auth is null
+    let authServer = typeof(this.authOptions)==='string' ? this.authOptions : this.authOptions?.url || null;
+    this.authServer = authServer ? new URL(authServer) : null;    // parses URL into components
     if (this.authenticating && !this.authServer && !this.db.users) this.scribe.fatal('Users database not found, required for authentication');
     if (this.db.users) addUserCandy(this.db.users);
     this.build();       // build route table...
