@@ -14,7 +14,7 @@
 #### Lightsail Customization
 Additional customization may be needed as desired, such as setting your timezone. Here are my customization steps for the NodeJS blueprint running Debian 12.
 
-1. Setup Putty on my local machine. Download the Lightsail PEM key and use PUTTYgen to convert to ppk
+1. Setup Putty on my local machine. Use PUTTYgen to convert create a private/public key pair; save as ppk and pub files. Add the pub key file to /home/\<user>/.ssh/authorized_keys as a single line. Once Putty successfully connects using the ppk file for SSH auth credentials, remove the Default Lightsail key from authorized_keys.
 2. Change the root passwd: sudo passwd root
 3. Change the hostname: sudo hostnamectl set-hostname \<name>
 4. Change the timezone: sudo timezonectrl set-timezone America/ Denver
@@ -22,8 +22,8 @@ Additional customization may be needed as desired, such as setting your timezone
 6. Create my preferred command alisaes in ~/.bash_aliases.
    Copy the file to /root and add . /root/bash_aliases to /root/.bashrc and chmod to 755 (include the period-space prefix).
 7. Upload my personal scripts to /u using sftp.
-8. Setup .tmux.conf and .tmux.init (See [Scripts](https://github.com/CanyonCasa/scripts) for more info.) Then install my_tmux.service in /etc/systemd/system. Make sure /usr/local/bin/tmuxuser is defined.
-9. Run sudo apt update and sudo apt upgrade 
+8. Setup .tmux.conf and .tmux.init (See [Scripts](https://github.com/CanyonCasa/scripts) for more info.) Then install my=tmux.service in /etc/systemd/system. Make sure /usr/local/bin/tmuxuser is defined.
+9. Run sudo apt update and sudo apt upgrade and install any other packages needed for the service such as wireguard, coredns, ...
 10. Install HomebrewCloud files using the defined directory structure under assumed /home/\<user>/cloud
 11. Install node dependencies under cloud/bin; npm install (which installs the packages in package.json and their dependencies) May need to install some global packages as well such as: npm install -g suppervisor
 12. Install nftables: sudo apt install nftables and define nftables.conf to forward ports 80 and 443 to non-root ports.
@@ -43,9 +43,10 @@ rsync -aL --chown=<admin>:<admin> ../../live/<domain>/ /home/admin/cloud/restric
   </ol>
 
 15. Patch the kernel as necessary
+16. If running a local coredns server (with wireguard VPN), be sure to add a UDP rule on the Lightsail instance for the wireguard port.
 
 ### SSH Via browser
-From the Lightsail instance in the management console click the _'prompt >_ icon'_ to open a connection window in a browser window directly to the instance. 
+From the Lightsail instance in the management console click the _'prompt >_ icon'_ to open a connection window in a browser window directly to the instance.
 
 ## SSH Via Putty
 From the Lightsail instance in the management console click the _'vertical ... icon'_  to open the instance management window.
@@ -65,7 +66,7 @@ Open to create a connection.
 ## Putting Homebrew in the Cloud
 The Lightsail Linux/NodeJS blueprint defaults to running the Apache web server at the standard http (80) and https (443) ports.
 
-**NOTE: This is no longer the case with the (non-bitnami) NodeJS blueprint, but the info is retained her for possible use with other blueprints.**
+**NOTE: This is no longer the case with the (non-bitnami) NodeJS blueprint, but the info is retained here for possible use with other blueprints.**
 
 You have at least 4 ways to run the HomebrewCloud code in the AWS Lightsail cloud environemnt. Basic setup for each requires dealing with this default Apache setup in one way or another. Each method has pros and cons as outlined in the descriptions below.
 
