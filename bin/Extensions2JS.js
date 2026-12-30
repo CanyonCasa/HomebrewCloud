@@ -11,6 +11,16 @@
  */
 
 
+///*************************************************************
+/// Array/Object Extensions...
+///*************************************************************
+// add distinct function to array objects
+if (!(Array.distinct||Array.prototype.distinct)) Object.defineProperty(Array.prototype,'distinct', {
+  value: function() { return this.filter((v,i,a)=>a.indexOf(v)===i); },
+  enumerable: false
+});
+
+
 /// *************************************************************
 /// Date Style Extension ...
 /**
