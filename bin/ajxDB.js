@@ -171,7 +171,7 @@ function ajxDB(def={},data) {
             return watch;
         }
     }).call(this);    //IIFE
-    this.scribble.debug(`Database ${schema.tag} successfully initialized...`);
+    this.scribble.log(`Database ${schema.tag} successfully initialized...`);
 };
 
 // queue the database to be saved...
